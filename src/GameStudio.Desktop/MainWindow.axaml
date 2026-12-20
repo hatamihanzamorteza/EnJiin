@@ -1,0 +1,12 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:GameStudio.UI.Views;assembly=GameStudio.UI"
+        x:Class="GameStudio.Desktop.MainWindow"
+        Title="EnJiin"
+        Width="1280" Height="800"
+        MinWidth="1024" MinHeight="640"
+        WindowStartupLocation="CenterScreen">
+
+  <ui:MainWindowView />
+
+</Window>
