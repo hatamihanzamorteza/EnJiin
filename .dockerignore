@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+**/TestResults/
+generated_projects/
+.git/
+.idea/
+.vs/
+.vscode/
+*.md
+!templates/**/*.md
+!README.md
+Dockerfile*
+docker-compose*.yml

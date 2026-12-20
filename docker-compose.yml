@@ -1,0 +1,35 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: enjiin-postgres
+    environment:
+      POSTGRES_USER: gamestudio
+      POSTGRES_PASSWORD: gamestudio
+      POSTGRES_DB: gamestudio
+    ports:
+      - "5432:5432"
+    volumes:
+      - enjiin-postgres-data:/var/lib/postgresql/data
+      - ./database/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gamestudio -d gamestudio"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: src/GameStudio.Api/Dockerfile
+    container_name: enjiin-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__GameStudio: "Host=postgres;Port=5432;Database=gamestudio;Username=gamestudio;Password=gamestudio"
+    ports:
+      - "5080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  enjiin-postgres-data:
