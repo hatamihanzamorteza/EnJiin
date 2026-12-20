@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Domain model: aggregates, entities, value objects, domain events.
+       No infrastructure or framework dependencies are allowed here. -->
+
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameStudio.SharedKernel\GameStudio.SharedKernel.csproj" />
+  </ItemGroup>
+
+</Project>

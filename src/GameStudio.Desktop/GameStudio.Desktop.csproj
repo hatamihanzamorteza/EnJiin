@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Desktop host: process entry point, composition root and Avalonia
+     application bootstrap. All UI lives in GameStudio.UI. -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Console" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameStudio.Application\GameStudio.Application.csproj" />
+    <ProjectReference Include="..\GameStudio.Infrastructure\GameStudio.Infrastructure.csproj" />
+    <ProjectReference Include="..\GameStudio.Persistence\GameStudio.Persistence.csproj" />
+    <ProjectReference Include="..\GameStudio.UI\GameStudio.UI.csproj" />
+  </ItemGroup>
+
+</Project>

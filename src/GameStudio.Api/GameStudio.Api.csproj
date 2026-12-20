@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- HTTP API (versioned under /api/v1). Hosts the same application layer
+       as the desktop client and is the integration point for future
+       web clients and team collaboration features. -->
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameStudio.Application\GameStudio.Application.csproj" />
+    <ProjectReference Include="..\GameStudio.Contracts\GameStudio.Contracts.csproj" />
+    <ProjectReference Include="..\GameStudio.Infrastructure\GameStudio.Infrastructure.csproj" />
+    <ProjectReference Include="..\GameStudio.Persistence\GameStudio.Persistence.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Command-line tool that validates the template packs and markdown
+       templates shipped in the repository's templates/ directory.
+       Run it from the repo root via: dotnet run (project tools folder). -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\GameStudio.Infrastructure\GameStudio.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

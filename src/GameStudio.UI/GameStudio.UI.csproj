@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Presentation library for the desktop client: views, view models,
+       dialogs and navigation. Avalonia + MVVM (CommunityToolkit.Mvvm). -->
+
+  <PropertyGroup>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameStudio.Application\GameStudio.Application.csproj" />
+    <ProjectReference Include="..\GameStudio.Domain\GameStudio.Domain.csproj" />
+    <ProjectReference Include="..\GameStudio.SharedKernel\GameStudio.SharedKernel.csproj" />
+  </ItemGroup>
+
+</Project>

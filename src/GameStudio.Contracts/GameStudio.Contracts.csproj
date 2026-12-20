@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Public data contracts (DTOs and request/response models) shared between
+       the API and clients. Kept separate from application internals. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameStudio.Domain\GameStudio.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

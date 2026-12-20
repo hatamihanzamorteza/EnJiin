@@ -1,0 +1,22 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GameStudio.Api/GameStudio.Api.csproj" />
+    <Project Path="src/GameStudio.Application/GameStudio.Application.csproj" />
+    <Project Path="src/GameStudio.Contracts/GameStudio.Contracts.csproj" />
+    <Project Path="src/GameStudio.Desktop/GameStudio.Desktop.csproj" />
+    <Project Path="src/GameStudio.Domain/GameStudio.Domain.csproj" />
+    <Project Path="src/GameStudio.Infrastructure/GameStudio.Infrastructure.csproj" />
+    <Project Path="src/GameStudio.Persistence/GameStudio.Persistence.csproj" />
+    <Project Path="src/GameStudio.SharedKernel/GameStudio.SharedKernel.csproj" />
+    <Project Path="src/GameStudio.UI/GameStudio.UI.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GameStudio.Application.Tests/GameStudio.Application.Tests.csproj" />
+    <Project Path="tests/GameStudio.Domain.Tests/GameStudio.Domain.Tests.csproj" />
+    <Project Path="tests/GameStudio.Infrastructure.Tests/GameStudio.Infrastructure.Tests.csproj" />
+    <Project Path="tests/GameStudio.UI.Tests/GameStudio.UI.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/GameStudio.TemplateValidator/GameStudio.TemplateValidator.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,37 @@
+<Project>
+
+  <!--
+    Central build configuration for the EnJiin solution.
+    Applies to every project under this file. Package versions are managed
+    centrally in Directory.Packages.props.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>$(MSBuildProjectName)</RootNamespace>
+    <Deterministic>true</Deterministic>
+    <NeutralLanguage>en</NeutralLanguage>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <TreatWarningsAsErrors Condition="'$(IsTestProject)' != 'true'">true</TreatWarningsAsErrors>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <Authors>hatamihanzamorteza</Authors>
+    <Company>hatamihanzamorteza</Company>
+    <Product>EnJiin</Product>
+    <Description>EnJiin - game project design and pre-production workspace.</Description>
+    <Copyright>Copyright (c) 2026 hatamihanzamorteza. All rights reserved.</Copyright>
+    <RepositoryUrl>https://github.com/hatamihanzamorteza/EnJiin</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+
+</Project>
