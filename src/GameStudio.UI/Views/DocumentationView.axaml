@@ -32,16 +32,16 @@
                 ItemsSource="{Binding Tree}"
                 SelectedItem="{Binding SelectedNode, Mode=TwoWay}">
         <TreeView.ItemTemplate>
-          <HierarchicalDataTemplate x:DataType="vm:DocumentationNode" ItemsSource="{Binding Children}">
+          <TreeDataTemplate x:DataType="vm:DocumentationNode" ItemsSource="{Binding Children}">
             <Panel>
               <TextBlock Text="{Binding Name}" FontWeight="SemiBold" IsVisible="{Binding IsFolder}" />
               <TextBlock Text="{Binding Name}" IsVisible="{Binding !IsFolder}" />
             </Panel>
-          </HierarchicalDataTemplate>
+          </TreeDataTemplate>
         </TreeView.ItemTemplate>
         <TreeView.ItemContainerTheme>
-          <ControlTheme TargetType="TreeViewItem" x:DataType="vm:DocumentationNode">
-            <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+          <ControlTheme TargetType="TreeViewItem">
+            <Setter Property="IsExpanded" Value="{ReflectionBinding IsExpanded, Mode=TwoWay}" />
           </ControlTheme>
         </TreeView.ItemContainerTheme>
       </TreeView>

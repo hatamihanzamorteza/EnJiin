@@ -1,10 +1,11 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Design;
 
 namespace GameStudio.Persistence;
 
 /// <summary>
-/// Builds the <see cref="GameStudioDbContext"/> at design time, for example
-/// for `dotnet ef` migrations, without an interceptor and without a
+/// Builds the <see cref="GameStudioDbContext"/> at design time for
+/// `dotnet ef` migrations, without an interceptor and without a
 /// configured host.
 /// </summary>
 /// <remarks>
@@ -14,16 +15,11 @@ namespace GameStudio.Persistence;
 /// (a local PostgreSQL instance with a "gamestudio" database and user).
 /// </para>
 /// <para>
-/// The class intentionally exposes the shape of
-/// <c>Microsoft.EntityFrameworkCore.Design.IDesignTimeDbContextFactory&lt;T&gt;</c>
-/// without implementing the interface: the Design package is not referenced
-/// by this project and design-time materialization only needs the model, so
-/// hosts that reference the Design package can adapt this factory with a
-/// one-line wrapper. No interceptor is registered: design time never saves,
-/// so audit stamping is irrelevant here.
+/// No interceptor is registered: design time never saves, so audit
+/// stamping is irrelevant here.
 /// </para>
 /// </remarks>
-public sealed class DesignTimeDbContextFactory
+public sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<GameStudioDbContext>
 {
     private const string ConnectionStringEnvironmentVariable = "GAMESTUDIO_CONNECTION_STRING";
 
@@ -34,8 +30,9 @@ public sealed class DesignTimeDbContextFactory
     /// Creates a design-time instance of the
     /// <see cref="GameStudioDbContext"/> configured for PostgreSQL.
     /// </summary>
+    /// <param name="args">Arguments provided by the design-time host; unused.</param>
     /// <returns>The design-time database context.</returns>
-    public GameStudioDbContext CreateDbContext()
+    public GameStudioDbContext CreateDbContext(string[] args)
     {
         string connectionString =
             Environment.GetEnvironmentVariable(ConnectionStringEnvironmentVariable)
