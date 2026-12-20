@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+             x:Class="GameStudio.UI.Views.GameTypeStepView"
+             x:DataType="vm:GameTypeStepViewModel">
+  <StackPanel Spacing="14">
+    <StackPanel Spacing="4">
+      <TextBlock Text="Genre" Classes="fieldLabel" />
+      <ComboBox ItemsSource="{Binding GenreOptions}" SelectedItem="{Binding SelectedGenreOption}">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:CompileBindings="False">
+            <TextBlock Text="{Binding DisplayName}" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+    </StackPanel>
+    <StackPanel Spacing="4">
+      <TextBlock Text="Camera perspective" Classes="fieldLabel" />
+      <ComboBox ItemsSource="{Binding PerspectiveOptions}" SelectedItem="{Binding SelectedPerspectiveOption}">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:CompileBindings="False">
+            <TextBlock Text="{Binding DisplayName}" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+    </StackPanel>
+  </StackPanel>
+</UserControl>

@@ -1,0 +1,54 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+        x:Class="GameStudio.UI.Views.NewCharacterDialog"
+        x:DataType="vm:NewCharacterDialogViewModel"
+        Title="New character"
+        Width="480"
+        Height="430"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="16">
+    <StackPanel DockPanel.Dock="Bottom" Spacing="10" Margin="0,14,0,0">
+      <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
+      <TextBlock Text="{Binding StatusMessage}" Classes="errorText" />
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <Button Content="Save" Classes="primary" Command="{Binding SaveCommand}" />
+        <Button Content="Cancel" Classes="secondary" Command="{Binding CancelCommand}" IsCancel="True" />
+      </StackPanel>
+    </StackPanel>
+
+    <ScrollViewer>
+      <StackPanel Spacing="14">
+        <StackPanel Spacing="4">
+          <TextBlock Text="Name" Classes="fieldLabel" />
+          <TextBox Text="{Binding Name}" PlaceholderText="The character's name" />
+        </StackPanel>
+        <CheckBox Content="Playable character" IsChecked="{Binding IsPlayableCharacter}" />
+        <StackPanel Spacing="4">
+          <TextBlock Text="Age" Classes="fieldLabel" />
+          <TextBox Width="120" HorizontalAlignment="Left" Text="{Binding AgeText}" PlaceholderText="Optional" />
+        </StackPanel>
+        <StackPanel Spacing="4">
+          <TextBlock Text="Role" Classes="fieldLabel" />
+          <ComboBox ItemsSource="{Binding RoleOptions}" SelectedItem="{Binding SelectedRoleOption}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:CompileBindings="False">
+                <TextBlock Text="{Binding DisplayName}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+        <StackPanel Spacing="4">
+          <TextBlock Text="Summary" Classes="fieldLabel" />
+          <TextBox Text="{Binding Summary}"
+                   AcceptsReturn="True"
+                   TextWrapping="Wrap"
+                   Height="110"
+                   PlaceholderText="A short summary of the character" />
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

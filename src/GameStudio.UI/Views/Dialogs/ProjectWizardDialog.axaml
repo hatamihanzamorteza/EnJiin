@@ -1,0 +1,66 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+        xmlns:views="clr-namespace:GameStudio.UI.Views"
+        x:Class="GameStudio.UI.Views.ProjectWizardDialog"
+        x:DataType="vm:ProjectWizardViewModel"
+        Title="New project"
+        Width="640"
+        Height="520"
+        MinWidth="560"
+        MinHeight="460"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="20">
+    <StackPanel DockPanel.Dock="Top" Spacing="8">
+      <ItemsControl ItemsSource="{Binding Steps}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal" Spacing="14" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:WizardStepViewModelBase">
+            <Panel>
+              <TextBlock Text="{Binding StepTitle}" Classes="stepCurrent" IsVisible="{Binding IsCurrent}" />
+              <TextBlock Text="{Binding StepTitle}" Classes="stepOther" IsVisible="{Binding !IsCurrent}" />
+            </Panel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Text="{Binding StepProgress}" Classes="dimText" />
+    </StackPanel>
+
+    <StackPanel DockPanel.Dock="Bottom" Spacing="10" Margin="0,14,0,0">
+      <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
+      <TextBlock Text="{Binding StatusMessage}" Classes="errorText" />
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <Button Content="Back" Classes="secondary" Command="{Binding BackCommand}" />
+        <Button Content="Next" Classes="primary" Command="{Binding NextCommand}" IsVisible="{Binding !IsLastStep}" />
+        <Button Content="Create project" Classes="primary" Command="{Binding FinishCommand}" IsVisible="{Binding IsLastStep}" />
+        <Button Content="Cancel" Classes="secondary" Command="{Binding CancelCommand}" IsCancel="True" />
+      </StackPanel>
+    </StackPanel>
+
+    <ContentControl Content="{Binding CurrentStep}" Margin="0,18">
+      <ContentControl.DataTemplates>
+        <DataTemplate x:DataType="vm:BasicInfoStepViewModel">
+          <views:BasicInfoStepView />
+        </DataTemplate>
+        <DataTemplate x:DataType="vm:GameScaleStepViewModel">
+          <views:GameScaleStepView />
+        </DataTemplate>
+        <DataTemplate x:DataType="vm:GameTypeStepViewModel">
+          <views:GameTypeStepView />
+        </DataTemplate>
+        <DataTemplate x:DataType="vm:TechnicalStepViewModel">
+          <views:TechnicalStepView />
+        </DataTemplate>
+        <DataTemplate x:DataType="vm:ReviewStepViewModel">
+          <views:ReviewStepView />
+        </DataTemplate>
+      </ContentControl.DataTemplates>
+    </ContentControl>
+  </DockPanel>
+</Window>

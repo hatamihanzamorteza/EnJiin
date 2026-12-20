@@ -1,0 +1,24 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+             x:Class="GameStudio.UI.Views.BasicInfoStepView"
+             x:DataType="vm:BasicInfoStepViewModel">
+  <StackPanel Spacing="14">
+    <StackPanel Spacing="4">
+      <TextBlock Text="Project name" Classes="fieldLabel" />
+      <TextBox Text="{Binding ProjectName}" PlaceholderText="The name of the game" />
+    </StackPanel>
+    <StackPanel Spacing="4">
+      <TextBlock Text="Description" Classes="fieldLabel" />
+      <TextBox Text="{Binding Description}"
+               AcceptsReturn="True"
+               TextWrapping="Wrap"
+               Height="80"
+               PlaceholderText="One or two sentences about the game" />
+    </StackPanel>
+    <StackPanel Spacing="4">
+      <TextBlock Text="Target audience" Classes="fieldLabel" />
+      <TextBox Text="{Binding TargetAudience}" PlaceholderText="Who the game is for" />
+    </StackPanel>
+  </StackPanel>
+</UserControl>

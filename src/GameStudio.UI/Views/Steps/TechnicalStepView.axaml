@@ -1,0 +1,53 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+             x:Class="GameStudio.UI.Views.TechnicalStepView"
+             x:DataType="vm:TechnicalStepViewModel">
+  <ScrollViewer>
+    <StackPanel Spacing="14">
+      <Grid ColumnDefinitions="*,*">
+        <StackPanel Grid.Column="0" Spacing="4" Margin="0,0,8,0">
+          <TextBlock Text="Engine" Classes="fieldLabel" />
+          <ComboBox ItemsSource="{Binding EngineOptions}" SelectedItem="{Binding SelectedEngineOption}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:CompileBindings="False">
+                <TextBlock Text="{Binding DisplayName}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Spacing="4" Margin="8,0,0,0">
+          <TextBlock Text="Multiplayer" Classes="fieldLabel" />
+          <ComboBox ItemsSource="{Binding MultiplayerOptions}" SelectedItem="{Binding SelectedMultiplayerOption}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:CompileBindings="False">
+                <TextBlock Text="{Binding DisplayName}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+      </Grid>
+
+      <StackPanel Spacing="6">
+        <TextBlock Text="Target platforms" Classes="fieldLabel" />
+        <ItemsControl ItemsSource="{Binding Platforms}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <StackPanel Orientation="Horizontal" Spacing="6" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:PlatformOption">
+              <CheckBox Content="{Binding DisplayName}" IsChecked="{Binding IsSelected}" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="Target performance" Classes="fieldLabel" />
+        <TextBox Text="{Binding TargetPerformance}" PlaceholderText="For example 1080p at 60 fps" />
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

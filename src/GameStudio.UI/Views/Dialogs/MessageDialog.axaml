@@ -1,0 +1,24 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+        x:Class="GameStudio.UI.Views.MessageDialog"
+        x:DataType="vm:MessageDialogViewModel"
+        Title="Message"
+        Width="400"
+        Height="170"
+        CanResize="False"
+        ShowInTaskbar="False"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="16">
+    <Button DockPanel.Dock="Bottom"
+            Content="OK"
+            Classes="primary"
+            Command="{Binding OkCommand}"
+            IsDefault="True"
+            HorizontalAlignment="Right"
+            MinWidth="88"
+            Margin="0,14,0,0" />
+    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="14" />
+  </DockPanel>
+</Window>

@@ -1,0 +1,38 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- EnJiin theme: a restrained indigo accent on top of the Fluent theme.
+       The host includes this dictionary once via
+       <StyleInclude Source="avares://GameStudio.UI/Theme/Theme.axaml" />. -->
+
+  <Styles.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="CardBackgroundBrush" Color="#F2F3F9" />
+          <SolidColorBrush x:Key="CardBorderBrush" Color="#E1E2EC" />
+          <SolidColorBrush x:Key="SubtleTextBrush" Color="#6B6F80" />
+          <SolidColorBrush x:Key="HeaderBackgroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="StatusBackgroundBrush" Color="#F2F3F9" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="CardBackgroundBrush" Color="#262733" />
+          <SolidColorBrush x:Key="CardBorderBrush" Color="#3A3B48" />
+          <SolidColorBrush x:Key="SubtleTextBrush" Color="#9FA3B5" />
+          <SolidColorBrush x:Key="HeaderBackgroundBrush" Color="#1E1F29" />
+          <SolidColorBrush x:Key="StatusBackgroundBrush" Color="#1B1C25" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+
+      <SolidColorBrush x:Key="AccentBrush" Color="#5B5FC7" />
+      <SolidColorBrush x:Key="AccentTextBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="ErrorBrush" Color="#D13438" />
+      <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#1E1F29" />
+      <SolidColorBrush x:Key="SidebarHeadingBrush" Color="#F4F4FA" />
+      <SolidColorBrush x:Key="SidebarTextBrush" Color="#C4C6D4" />
+    </ResourceDictionary>
+  </Styles.Resources>
+
+  <StyleInclude Source="avares://GameStudio.UI/Theme/Styles.axaml" />
+
+</Styles>

@@ -1,0 +1,95 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+             xmlns:app="clr-namespace:GameStudio.Application;assembly=GameStudio.Application"
+             x:Class="GameStudio.UI.Views.CharactersView"
+             x:DataType="vm:CharactersViewModel">
+  <DockPanel>
+    <Border Classes="headerBar" DockPanel.Dock="Top">
+      <Grid ColumnDefinitions="Auto,Auto,320,*,Auto">
+        <TextBlock Grid.Column="0" Text="Project" Classes="fieldLabel" Margin="0,0,8,0" VerticalAlignment="Center" />
+        <ComboBox Grid.Column="1"
+                  MinWidth="260"
+                  ItemsSource="{Binding Projects}"
+                  SelectedItem="{Binding SelectedProject}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="app:ProjectDto">
+              <TextBlock Text="{Binding Name}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button Content="Refresh" Classes="secondary" Command="{Binding RefreshCommand}" />
+          <Button Content="New relationship" Classes="secondary" Command="{Binding NewRelationshipCommand}" />
+          <Button Content="New character" Classes="primary" Command="{Binding NewCharacterCommand}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <ScrollViewer Padding="20">
+      <StackPanel Spacing="20">
+        <TextBlock Text="Select a project to see its characters and relationships."
+                   Classes="hintText"
+                   IsVisible="{Binding !HasProject}" />
+
+        <StackPanel Spacing="12" IsVisible="{Binding HasProject}">
+          <TextBlock Text="Characters" Classes="sectionHeader" />
+          <TextBlock Text="No characters yet." Classes="dimText" IsVisible="{Binding !HasCharacters}" />
+          <ItemsControl ItemsSource="{Binding Characters}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:CharacterItem">
+                <Border Classes="card" Margin="0,0,0,10" Padding="14">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0" Spacing="3">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" />
+                        <Border Classes="badge">
+                          <TextBlock Text="{Binding IsPlayableText}" />
+                        </Border>
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Classes="dimText" Text="{Binding RoleText}" />
+                        <TextBlock Classes="dimText" Text="·" />
+                        <TextBlock Classes="dimText" Text="{Binding AgeText}" />
+                      </StackPanel>
+                      <TextBlock Classes="dimText" Text="{Binding Summary}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button Grid.Column="1"
+                            Content="Archive"
+                            Classes="secondary"
+                            VerticalAlignment="Center"
+                            Command="{Binding $parent[UserControl].((vm:CharactersViewModel)DataContext).ArchiveCharacterCommand}"
+                            CommandParameter="{Binding CharacterId}" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+
+        <StackPanel Spacing="12" IsVisible="{Binding HasProject}">
+          <TextBlock Text="Relationships" Classes="sectionHeader" />
+          <TextBlock Text="No relationships yet." Classes="dimText" IsVisible="{Binding !HasRelationships}" />
+          <ItemsControl ItemsSource="{Binding Relationships}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:RelationshipItem">
+                <Border Classes="card" Margin="0,0,0,10" Padding="14">
+                  <StackPanel Spacing="3">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Text="{Binding RelationshipText}" FontWeight="SemiBold" FontSize="14" />
+                      <TextBlock Classes="dimText" Text="·" />
+                      <TextBlock Classes="dimText" Text="{Binding TypeText}" />
+                      <TextBlock Classes="dimText" Text="·" />
+                      <TextBlock Classes="dimText" Text="{Binding SentimentText}" />
+                    </StackPanel>
+                    <TextBlock Classes="quoteText" Text="{Binding Perspective}" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

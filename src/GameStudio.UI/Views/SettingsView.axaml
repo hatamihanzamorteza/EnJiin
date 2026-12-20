@@ -1,0 +1,33 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+             x:Class="GameStudio.UI.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+  <ScrollViewer Padding="24">
+    <StackPanel Spacing="16" MaxWidth="560" HorizontalAlignment="Left">
+      <TextBlock Text="{Binding Title}" Classes="pageTitle" />
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="Workspace root" Classes="fieldLabel" />
+        <TextBox Text="{Binding WorkspaceRoot}" PlaceholderText="generated_projects" />
+      </StackPanel>
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="Connection string" Classes="fieldLabel" />
+        <TextBox Text="{Binding ConnectionString}" PlaceholderText="Host=localhost;Database=enjiin;..." />
+      </StackPanel>
+
+      <CheckBox Content="Apply database migrations on startup" IsChecked="{Binding ApplyMigrationsOnStartup}" />
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="Theme" Classes="fieldLabel" />
+        <ComboBox Width="180"
+                  ItemsSource="{Binding ThemeModes}"
+                  SelectedItem="{Binding ThemeMode}" />
+      </StackPanel>
+
+      <Button Content="Save" Classes="primary" Command="{Binding SaveCommand}" HorizontalAlignment="Left" />
+      <TextBlock Text="{Binding StatusMessage}" Classes="statusText" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

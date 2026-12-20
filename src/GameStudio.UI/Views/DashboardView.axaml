@@ -1,0 +1,62 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+             xmlns:app="clr-namespace:GameStudio.Application;assembly=GameStudio.Application"
+             x:Class="GameStudio.UI.Views.DashboardView"
+             x:DataType="vm:DashboardViewModel">
+  <ScrollViewer Padding="24">
+    <StackPanel Spacing="20">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Grid.Column="0" Text="{Binding Title}" Classes="pageTitle" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+          <Button Content="New project" Classes="primary" Command="{Binding NewProjectCommand}" />
+          <Button Content="Refresh" Classes="secondary" Command="{Binding RefreshCommand}" />
+        </StackPanel>
+      </Grid>
+
+      <UniformGrid Columns="4">
+        <Border Classes="card" Margin="0,0,12,12">
+          <StackPanel>
+            <TextBlock Text="{Binding ProjectCount}" Classes="statNumber" />
+            <TextBlock Text="Projects" Classes="statCaption" />
+          </StackPanel>
+        </Border>
+        <Border Classes="card" Margin="0,0,12,12">
+          <StackPanel>
+            <TextBlock Text="{Binding CharacterCount}" Classes="statNumber" />
+            <TextBlock Text="Characters" Classes="statCaption" />
+          </StackPanel>
+        </Border>
+        <Border Classes="card" Margin="0,0,12,12">
+          <StackPanel>
+            <TextBlock Text="{Binding AssetCount}" Classes="statNumber" />
+            <TextBlock Text="Assets" Classes="statCaption" />
+          </StackPanel>
+        </Border>
+        <Border Classes="card" Margin="0,0,0,12">
+          <StackPanel>
+            <TextBlock Text="{Binding RecentProjects.Count}" Classes="statNumber" />
+            <TextBlock Text="Recent projects" Classes="statCaption" />
+          </StackPanel>
+        </Border>
+      </UniformGrid>
+
+      <TextBlock Text="Recent projects" Classes="sectionHeader" />
+      <ItemsControl ItemsSource="{Binding RecentProjects}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="app:ProjectDto">
+            <Border Classes="card" Margin="0,0,0,10" Padding="14">
+              <StackPanel Spacing="3">
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" />
+                <TextBlock Classes="dimText" Text="{Binding ModifiedUtc, StringFormat='Modified {0:MMM d, yyyy HH:mm}'}" />
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Text="No projects yet. Create the first one from the Projects page."
+                 Classes="hintText"
+                 IsVisible="{Binding !HasProjects}" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

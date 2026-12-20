@@ -1,0 +1,62 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+             xmlns:app="clr-namespace:GameStudio.Application;assembly=GameStudio.Application"
+             x:Class="GameStudio.UI.Views.DocumentationView"
+             x:DataType="vm:DocumentationViewModel">
+  <DockPanel>
+    <Border Classes="headerBar" DockPanel.Dock="Top">
+      <Grid ColumnDefinitions="Auto,Auto,300,Auto,*,Auto">
+        <TextBlock Grid.Column="0" Text="Project" Classes="fieldLabel" Margin="0,0,8,0" VerticalAlignment="Center" />
+        <ComboBox Grid.Column="1"
+                  MinWidth="240"
+                  ItemsSource="{Binding Projects}"
+                  SelectedItem="{Binding SelectedProject}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="app:ProjectDto">
+              <TextBlock Text="{Binding Name}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <TextBlock Grid.Column="3" Classes="dimText" Margin="16,0,0,0" VerticalAlignment="Center"
+                   Text="{Binding FileCount, StringFormat='{}{0} files'}" />
+        <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="8">
+          <Button Content="Refresh" Classes="secondary" Command="{Binding RefreshCommand}" />
+          <Button Content="Regenerate structure" Classes="primary" Command="{Binding RegenerateCommand}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Grid ColumnDefinitions="320,12,*" Margin="12">
+      <TreeView Grid.Column="0"
+                ItemsSource="{Binding Tree}"
+                SelectedItem="{Binding SelectedNode, Mode=TwoWay}">
+        <TreeView.ItemTemplate>
+          <HierarchicalDataTemplate x:DataType="vm:DocumentationNode" ItemsSource="{Binding Children}">
+            <Panel>
+              <TextBlock Text="{Binding Name}" FontWeight="SemiBold" IsVisible="{Binding IsFolder}" />
+              <TextBlock Text="{Binding Name}" IsVisible="{Binding !IsFolder}" />
+            </Panel>
+          </HierarchicalDataTemplate>
+        </TreeView.ItemTemplate>
+        <TreeView.ItemContainerTheme>
+          <ControlTheme TargetType="TreeViewItem" x:DataType="vm:DocumentationNode">
+            <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+          </ControlTheme>
+        </TreeView.ItemContainerTheme>
+      </TreeView>
+
+      <Grid Grid.Column="2" RowDefinitions="Auto,*">
+        <TextBlock Grid.Row="0" Text="{Binding FileHeader}" Classes="dimText" TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
+        <TextBox Grid.Row="1"
+                 Text="{Binding Content, Mode=OneWay}"
+                 IsReadOnly="True"
+                 AcceptsReturn="True"
+                 TextWrapping="Wrap"
+                 FontFamily="Menlo, Consolas, monospace"
+                 FontSize="13"
+                 VerticalContentAlignment="Top" />
+      </Grid>
+    </Grid>
+  </DockPanel>
+</UserControl>

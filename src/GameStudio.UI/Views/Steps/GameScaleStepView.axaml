@@ -1,0 +1,19 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+             x:Class="GameStudio.UI.Views.GameScaleStepView"
+             x:DataType="vm:GameScaleStepViewModel">
+  <StackPanel Spacing="8">
+    <TextBlock Text="How big is the production?" Classes="fieldLabel" />
+    <ListBox ItemsSource="{Binding ScaleOptions}" SelectedItem="{Binding SelectedScaleOption}">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:ScaleOption">
+          <StackPanel Spacing="2" Margin="4,6">
+            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Description}" Classes="dimText" />
+          </StackPanel>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </StackPanel>
+</UserControl>

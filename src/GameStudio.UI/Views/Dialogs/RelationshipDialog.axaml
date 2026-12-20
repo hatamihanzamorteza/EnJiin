@@ -1,0 +1,84 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+        x:Class="GameStudio.UI.Views.RelationshipDialog"
+        x:DataType="vm:RelationshipDialogViewModel"
+        Title="New relationship"
+        Width="520"
+        Height="470"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="16">
+    <StackPanel DockPanel.Dock="Bottom" Spacing="10" Margin="0,14,0,0">
+      <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
+      <TextBlock Text="{Binding StatusMessage}" Classes="errorText" />
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <Button Content="Save" Classes="primary" Command="{Binding SaveCommand}" />
+        <Button Content="Cancel" Classes="secondary" Command="{Binding CancelCommand}" IsCancel="True" />
+      </StackPanel>
+    </StackPanel>
+
+    <ScrollViewer>
+      <StackPanel Spacing="14">
+        <Grid ColumnDefinitions="*,*">
+          <StackPanel Grid.Column="0" Spacing="4" Margin="0,0,8,0">
+            <TextBlock Text="Source character" Classes="fieldLabel" />
+            <ComboBox ItemsSource="{Binding Characters}" SelectedItem="{Binding SelectedSource}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:CompileBindings="False">
+                  <TextBlock Text="{Binding Name}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Spacing="4" Margin="8,0,0,0">
+            <TextBlock Text="Target character" Classes="fieldLabel" />
+            <ComboBox ItemsSource="{Binding Characters}" SelectedItem="{Binding SelectedTarget}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:CompileBindings="False">
+                  <TextBlock Text="{Binding Name}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </StackPanel>
+        </Grid>
+
+        <Grid ColumnDefinitions="*,*">
+          <StackPanel Grid.Column="0" Spacing="4" Margin="0,0,8,0">
+            <TextBlock Text="Type" Classes="fieldLabel" />
+            <ComboBox ItemsSource="{Binding TypeOptions}" SelectedItem="{Binding SelectedTypeOption}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:CompileBindings="False">
+                  <TextBlock Text="{Binding DisplayName}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Spacing="4" Margin="8,0,0,0">
+            <TextBlock Text="Sentiment" Classes="fieldLabel" />
+            <ComboBox ItemsSource="{Binding SentimentOptions}" SelectedItem="{Binding SelectedSentimentOption}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:CompileBindings="False">
+                  <TextBlock Text="{Binding DisplayName}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </StackPanel>
+        </Grid>
+
+        <StackPanel Spacing="4">
+          <TextBlock Text="Source perspective" Classes="fieldLabel" />
+          <TextBox Text="{Binding SourcePerspective}"
+                   AcceptsReturn="True"
+                   TextWrapping="Wrap"
+                   Height="110"
+                   PlaceholderText="How the source character sees the target" />
+        </StackPanel>
+
+        <TextBlock Text="Only this direction is defined; create the reverse relationship separately for the other character's perspective."
+                   Classes="hintText" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

@@ -1,0 +1,37 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+        x:Class="GameStudio.UI.Views.WorldEntryDialog"
+        x:DataType="vm:WorldEntryDialogViewModel"
+        Title="New entry"
+        Width="440"
+        Height="360"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="16">
+    <StackPanel DockPanel.Dock="Bottom" Spacing="10" Margin="0,14,0,0">
+      <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
+      <TextBlock Text="{Binding StatusMessage}" Classes="errorText" />
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <Button Content="Save" Classes="primary" Command="{Binding SaveCommand}" />
+        <Button Content="Cancel" Classes="secondary" Command="{Binding CancelCommand}" IsCancel="True" />
+      </StackPanel>
+    </StackPanel>
+
+    <StackPanel Spacing="14">
+      <StackPanel Spacing="4">
+        <TextBlock Text="Name" Classes="fieldLabel" />
+        <TextBox Text="{Binding Name}" PlaceholderText="The name of the entry" />
+      </StackPanel>
+      <StackPanel Spacing="4">
+        <TextBlock Text="Summary" Classes="fieldLabel" />
+        <TextBox Text="{Binding Summary}"
+                 AcceptsReturn="True"
+                 TextWrapping="Wrap"
+                 Height="110"
+                 PlaceholderText="A short summary" />
+      </StackPanel>
+    </StackPanel>
+  </DockPanel>
+</Window>

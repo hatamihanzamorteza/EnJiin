@@ -1,0 +1,76 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+             xmlns:app="clr-namespace:GameStudio.Application;assembly=GameStudio.Application"
+             x:Class="GameStudio.UI.Views.AssetsView"
+             x:DataType="vm:AssetsViewModel">
+  <DockPanel>
+    <Border Classes="headerBar" DockPanel.Dock="Top">
+      <Grid ColumnDefinitions="Auto,Auto,260,Auto,Auto,140,*,Auto">
+        <TextBlock Grid.Column="0" Text="Project" Classes="fieldLabel" Margin="0,0,8,0" VerticalAlignment="Center" />
+        <ComboBox Grid.Column="1"
+                  MinWidth="220"
+                  ItemsSource="{Binding Projects}"
+                  SelectedItem="{Binding SelectedProject}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="app:ProjectDto">
+              <TextBlock Text="{Binding Name}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <TextBlock Grid.Column="3" Text="Category" Classes="fieldLabel" Margin="20,0,8,0" VerticalAlignment="Center" />
+        <ComboBox Grid.Column="4"
+                  Width="140"
+                  ItemsSource="{Binding CategoryOptions}"
+                  SelectedItem="{Binding SelectedCategoryOption}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:AssetCategoryOption">
+              <TextBlock Text="{Binding DisplayName}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button Content="Refresh" Classes="secondary" Command="{Binding RefreshCommand}" />
+          <Button Content="New asset" Classes="primary" Command="{Binding NewAssetCommand}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <ScrollViewer Padding="20">
+      <StackPanel>
+        <TextBlock Text="Select a project to see its production assets."
+                   Classes="hintText"
+                   IsVisible="{Binding !HasProject}" />
+        <ItemsControl ItemsSource="{Binding Assets}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:AssetItem">
+              <Border Classes="card" Margin="0,0,0,10" Padding="14">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Spacing="3">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" />
+                      <TextBlock Classes="dimText" Text="{Binding CategoryText}" VerticalAlignment="Center" />
+                      <Border Classes="badge">
+                        <TextBlock Text="{Binding StatusText}" />
+                      </Border>
+                    </StackPanel>
+                    <TextBlock Classes="dimText" Text="{Binding Description}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <Button Grid.Column="1"
+                          Content="Archive"
+                          Classes="secondary"
+                          VerticalAlignment="Center"
+                          Command="{Binding $parent[UserControl].((vm:AssetsViewModel)DataContext).ArchiveAssetCommand}"
+                          CommandParameter="{Binding AssetId}" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="No assets match this filter yet."
+                   Classes="hintText"
+                   IsVisible="{Binding !HasAssets}" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

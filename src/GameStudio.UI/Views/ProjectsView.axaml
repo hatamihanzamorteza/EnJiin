@@ -1,0 +1,66 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+             x:Class="GameStudio.UI.Views.ProjectsView"
+             x:DataType="vm:ProjectsViewModel">
+  <DockPanel>
+    <Border Classes="headerBar" DockPanel.Dock="Top">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Grid.Column="0" Text="{Binding Title}" Classes="pageTitle" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+          <Button Content="New project" Classes="primary" Command="{Binding NewProjectCommand}" />
+          <Button Content="Refresh" Classes="secondary" Command="{Binding RefreshCommand}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <ScrollViewer Padding="20">
+      <StackPanel>
+        <ItemsControl ItemsSource="{Binding Projects}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ProjectListItem">
+              <Border Classes="card" Margin="0,0,0,12" Padding="16">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" />
+                      <Border Classes="badge" IsVisible="{Binding IsArchived}">
+                        <TextBlock Text="Archived" />
+                      </Border>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Classes="dimText" Text="{Binding GenreText}" />
+                      <TextBlock Classes="dimText" Text="·" />
+                      <TextBlock Classes="dimText" Text="{Binding ScaleText}" />
+                      <TextBlock Classes="dimText" Text="·" />
+                      <TextBlock Classes="dimText" Text="{Binding EngineText}" />
+                    </StackPanel>
+                    <TextBlock Classes="dimText" Text="{Binding PlatformsText}" />
+                    <TextBlock Classes="dimText" Text="{Binding ModifiedText}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Content="Open"
+                            Classes="primary"
+                            Command="{Binding $parent[UserControl].((vm:ProjectsViewModel)DataContext).OpenProjectCommand}"
+                            CommandParameter="{Binding ProjectId}" />
+                    <Button Content="Regenerate docs"
+                            Classes="secondary"
+                            Command="{Binding $parent[UserControl].((vm:ProjectsViewModel)DataContext).RegenerateDocumentationCommand}"
+                            CommandParameter="{Binding ProjectId}" />
+                    <Button Content="Archive"
+                            Classes="secondary"
+                            Command="{Binding $parent[UserControl].((vm:ProjectsViewModel)DataContext).ArchiveProjectCommand}"
+                            CommandParameter="{Binding ProjectId}" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="No projects yet. Start with New project to run the wizard."
+                   Classes="hintText"
+                   IsVisible="{Binding !HasProjects}" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

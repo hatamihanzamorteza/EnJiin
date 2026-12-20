@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
+             x:Class="GameStudio.UI.Views.ReviewStepView"
+             x:DataType="vm:ReviewStepViewModel">
+  <ScrollViewer>
+    <StackPanel Spacing="16">
+      <StackPanel Spacing="4">
+        <TextBlock Text="Project" Classes="sectionHeader" />
+        <TextBlock Text="{Binding SummaryName}" FontSize="15" />
+      </StackPanel>
+      <StackPanel Spacing="4">
+        <TextBlock Text="Profile" Classes="sectionHeader" />
+        <TextBlock Text="{Binding SummaryProfile}" Classes="dimText" />
+      </StackPanel>
+      <StackPanel Spacing="4">
+        <TextBlock Text="Technical" Classes="sectionHeader" />
+        <TextBlock Text="{Binding SummaryTechnical}" Classes="dimText" />
+      </StackPanel>
+      <StackPanel Spacing="4">
+        <TextBlock Text="Audience" Classes="sectionHeader" />
+        <TextBlock Text="{Binding SummaryAudience}" Classes="dimText" />
+      </StackPanel>
+      <TextBlock Text="The visual style is set to Other by default; refine it later from the project settings."
+                 Classes="hintText" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
