@@ -1,0 +1,19 @@
+{
+  "id": "fantasy-rpg-aaa",
+  "name": "Fantasy RPG - AAA scale",
+  "description": "Full design suite for large-scale fantasy role-playing games: world lore, combat, progression, factions and narrative structure alongside the core documents.",
+  "match": { "genres": ["Rpg"], "scales": ["Aaa", "Large"] },
+  "files": [
+    { "path": "game/architecture.md", "template": "architecture" },
+    { "path": "game/gameplay_rules.md", "template": "gameplay_rules" },
+    { "path": "game/art_direction.md", "template": "art_direction" },
+    { "path": "game/character_template.md", "template": "character_template" },
+    { "path": "game/production_plan.md", "template": "production_plan" },
+    { "path": "game/audio_direction.md", "template": "audio_direction" },
+    { "path": "game/world_lore.md", "template": "world_lore" },
+    { "path": "game/combat_design.md", "template": "combat_design" },
+    { "path": "game/progression_design.md", "template": "progression_design" },
+    { "path": "game/faction_design.md", "template": "faction_design" },
+    { "path": "game/narrative_structure.md", "template": "narrative_structure" }
+  ]
+}

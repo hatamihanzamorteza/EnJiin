@@ -1,0 +1,15 @@
+{
+  "id": "strategy-simulation",
+  "name": "Strategy and simulation",
+  "description": "Design set for strategy and simulation games of any scale, centered on systems, economy and unit design.",
+  "match": { "genres": ["Strategy", "Simulation"] },
+  "files": [
+    { "path": "game/architecture.md", "template": "architecture" },
+    { "path": "game/gameplay_rules.md", "template": "gameplay_rules" },
+    { "path": "game/art_direction.md", "template": "art_direction" },
+    { "path": "game/character_template.md", "template": "character_template" },
+    { "path": "game/production_plan.md", "template": "production_plan" },
+    { "path": "game/economy_design.md", "template": "economy_design" },
+    { "path": "game/systems_design.md", "template": "systems_design" }
+  ]
+}

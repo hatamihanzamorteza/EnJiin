@@ -1,0 +1,14 @@
+{
+  "id": "action-arcade",
+  "name": "Action and adventure",
+  "description": "Design set for action and adventure games of any scale, focused on moment-to-moment gameplay, levels and progression.",
+  "match": { "genres": ["Action", "Adventure"] },
+  "files": [
+    { "path": "game/architecture.md", "template": "architecture" },
+    { "path": "game/gameplay_rules.md", "template": "gameplay_rules" },
+    { "path": "game/art_direction.md", "template": "art_direction" },
+    { "path": "game/character_template.md", "template": "character_template" },
+    { "path": "game/level_design.md", "template": "level_design" },
+    { "path": "game/progression_design.md", "template": "progression_design" }
+  ]
+}

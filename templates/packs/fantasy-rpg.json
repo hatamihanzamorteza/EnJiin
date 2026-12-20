@@ -1,0 +1,13 @@
+{
+  "id": "fantasy-rpg",
+  "name": "Fantasy RPG - small and medium scale",
+  "description": "Lean design set for indie and medium-scale fantasy role-playing games.",
+  "match": { "genres": ["Rpg"], "scales": ["Medium", "SmallIndie"] },
+  "files": [
+    { "path": "game/architecture.md", "template": "architecture" },
+    { "path": "game/gameplay_rules.md", "template": "gameplay_rules" },
+    { "path": "game/art_direction.md", "template": "art_direction" },
+    { "path": "game/character_template.md", "template": "character_template" },
+    { "path": "game/world_lore.md", "template": "world_lore" }
+  ]
+}

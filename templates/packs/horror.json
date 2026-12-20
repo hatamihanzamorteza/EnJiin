@@ -1,0 +1,14 @@
+{
+  "id": "horror",
+  "name": "Horror",
+  "description": "Design set for horror games of any scale, with an emphasis on tension, pacing and atmosphere.",
+  "match": { "genres": ["Horror"] },
+  "files": [
+    { "path": "game/architecture.md", "template": "architecture" },
+    { "path": "game/gameplay_rules.md", "template": "gameplay_rules" },
+    { "path": "game/art_direction.md", "template": "art_direction" },
+    { "path": "game/character_template.md", "template": "character_template" },
+    { "path": "game/audio_direction.md", "template": "audio_direction" },
+    { "path": "game/horror_pacing.md", "template": "horror_pacing" }
+  ]
+}
