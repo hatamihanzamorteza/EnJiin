@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/GameStudio.Api/GameStudio.Api.csproj" />
     <Project Path="src/GameStudio.Application/GameStudio.Application.csproj" />
+    <Project Path="src/GameStudio.Components/GameStudio.Components.csproj" />
     <Project Path="src/GameStudio.Contracts/GameStudio.Contracts.csproj" />
     <Project Path="src/GameStudio.Desktop/GameStudio.Desktop.csproj" />
     <Project Path="src/GameStudio.Domain/GameStudio.Domain.csproj" />
@@ -14,6 +15,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/GameStudio.Application.Tests/GameStudio.Application.Tests.csproj" />
     <Project Path="tests/GameStudio.Architecture.Tests/GameStudio.Architecture.Tests.csproj" />
+    <Project Path="tests/GameStudio.Components.Tests/GameStudio.Components.Tests.csproj" />
     <Project Path="tests/GameStudio.Desktop.Tests/GameStudio.Desktop.Tests.csproj" />
     <Project Path="tests/GameStudio.Domain.Tests/GameStudio.Domain.Tests.csproj" />
     <Project Path="tests/GameStudio.Infrastructure.Tests/GameStudio.Infrastructure.Tests.csproj" />

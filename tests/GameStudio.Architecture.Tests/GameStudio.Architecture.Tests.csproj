@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\GameStudio.Api\GameStudio.Api.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.Application\GameStudio.Application.csproj" />
+    <ProjectReference Include="..\..\src\GameStudio.Components\GameStudio.Components.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.Contracts\GameStudio.Contracts.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.Desktop\GameStudio.Desktop.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.Domain\GameStudio.Domain.csproj" />

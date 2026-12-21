@@ -22,6 +22,7 @@ public sealed class AssemblyReferenceRules
     [
         "GameStudio.Api",
         "GameStudio.Application",
+        "GameStudio.Components",
         "GameStudio.Contracts",
         "GameStudio.Desktop",
         "GameStudio.Domain",
@@ -102,6 +103,25 @@ public sealed class AssemblyReferenceRules
             $"GameStudio.Platform references {string.Join(", ", offenders)}. " +
             "Platform is only allowed to use the base class library " +
             "(System.*, netstandard). Third-party packages belong in adapters.");
+    }
+
+    [Fact]
+    public void Components_references_only_platform_and_the_base_class_library()
+    {
+        // The component subsystem decides which downloads are trustworthy,
+        // so it is only allowed to depend on GameStudio.Platform (itself
+        // BCL-only) and the BCL. In particular, no Microsoft.Extensions
+        // packages and no GameStudio project above Platform.
+        string[] offenders = Load("GameStudio.Components").GetReferencedAssemblies()
+            .Select(name => name.Name!)
+            .Where(name => !IsBaseClassLibrary(name) && name != "GameStudio.Platform")
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.True(offenders.Length == 0,
+            $"GameStudio.Components references {string.Join(", ", offenders)}. " +
+            "Components may only depend on GameStudio.Platform and the base " +
+            "class library; its dependency surface must stay auditable.");
     }
 
     [Fact]
