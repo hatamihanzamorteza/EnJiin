@@ -27,6 +27,7 @@
     <ProjectReference Include="..\..\src\GameStudio.Platform\GameStudio.Platform.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.SharedKernel\GameStudio.SharedKernel.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.UI\GameStudio.UI.csproj" />
+    <ProjectReference Include="..\..\tools\GameStudio.CatalogSigner\GameStudio.CatalogSigner.csproj" />
     <ProjectReference Include="..\..\tools\GameStudio.TemplateValidator\GameStudio.TemplateValidator.csproj" />
   </ItemGroup>
 

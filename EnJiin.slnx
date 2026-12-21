@@ -23,6 +23,7 @@
     <Project Path="tests/GameStudio.UI.Tests/GameStudio.UI.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
+    <Project Path="tools/GameStudio.CatalogSigner/GameStudio.CatalogSigner.csproj" />
     <Project Path="tools/GameStudio.TemplateValidator/GameStudio.TemplateValidator.csproj" />
   </Folder>
 </Solution>

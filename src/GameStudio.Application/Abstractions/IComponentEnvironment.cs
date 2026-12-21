@@ -1,0 +1,196 @@
+namespace GameStudio.Application;
+
+/// <summary>
+/// Where a usable component came from.
+/// </summary>
+public enum ComponentOrigin
+{
+    /// <summary>Installed in the managed component store.</summary>
+    Managed,
+
+    /// <summary>Found on the machine through a user path or system discovery.</summary>
+    External,
+
+    /// <summary>Shipped inside the application install.</summary>
+    Bundled,
+}
+
+/// <summary>
+/// The state of one required component after reconciliation.
+/// </summary>
+/// <param name="Id">The component identifier.</param>
+/// <param name="Version">The resolved or installed version, or null when unresolved.</param>
+/// <param name="Origin">Where the component comes from, when usable.</param>
+/// <param name="Path">The directory the component lives in, when usable.</param>
+/// <param name="IsUsable">True when the application can use the component right now.</param>
+/// <param name="Message">A human-readable explanation for the user-facing dialogs.</param>
+public sealed record ComponentStatus(
+    string Id,
+    string? Version,
+    ComponentOrigin? Origin,
+    string? Path,
+    bool IsUsable,
+    string Message);
+
+/// <summary>
+/// Reconciles the components the application requires with what is on the
+/// machine: resolve what is present (policy pin, user path, managed store,
+/// system discovery), acquire what is missing, verify health, and collect
+/// garbage afterwards. Hosts call this once during startup and from the
+/// diagnostics command line.
+/// </summary>
+public interface IComponentService
+{
+    /// <summary>
+    /// Runs the full reconciliation for this build's requirements.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the reconciliation.</param>
+    /// <returns>The status of every required component.</returns>
+    Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Lists every component in the managed store.
+    /// </summary>
+    /// <returns>The installed components with their versions and entry points.</returns>
+    IReadOnlyList<ComponentStatus> ListInstalled();
+
+    /// <summary>
+    /// Runs the catalog health check of an installed component.
+    /// </summary>
+    /// <param name="id">The component identifier.</param>
+    /// <returns>True when the component reports healthy.</returns>
+    Task<bool> VerifyAsync(string id);
+
+    /// <summary>
+    /// Imports a component from a local file or directory without network
+    /// access.
+    /// </summary>
+    /// <param name="id">The component identifier.</param>
+    /// <param name="version">The exact version being imported.</param>
+    /// <param name="sourcePath">The archive file or extracted directory.</param>
+    /// <param name="entryPoint">The main executable inside the component.</param>
+    /// <param name="cancellationToken">Cancels the import.</param>
+    /// <returns>The status after the import.</returns>
+    Task<ComponentStatus> ImportAsync(string id, string version, string sourcePath, string entryPoint, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes managed versions that are neither referenced nor among the
+    /// newest kept versions.
+    /// </summary>
+    /// <returns>The number of removed versions.</returns>
+    int CollectGarbage();
+}
+
+/// <summary>
+/// The environment the application runs in: product version, resolved
+/// storage roots and the machine policy. Hosts back this with the real
+/// startup context; tests back it with fixed values.
+/// </summary>
+public interface IAppEnvironment
+{
+    /// <summary>Gets the product version of this build.</summary>
+    string ProductVersion { get; }
+
+    /// <summary>Gets the root of the state cluster (database, logs, settings).</summary>
+    string StateRoot { get; }
+
+    /// <summary>Gets the root of the managed component store.</summary>
+    string ComponentsRoot { get; }
+
+    /// <summary>Gets the root of the user's workspace.</summary>
+    string WorkspaceRoot { get; }
+
+    /// <summary>Gets a value indicating whether this run is an installed product rather than a development run.</summary>
+    bool IsInstalledRun { get; }
+
+    /// <summary>Gets the loaded machine policy.</summary>
+    PlatformPolicy Policy { get; }
+}
+
+/// <summary>
+/// The machine policy values the application layer needs to know about,
+/// decoupled from the platform-level policy file.
+/// </summary>
+/// <param name="Offline">True when no network access may be attempted.</param>
+/// <param name="UpdateMode">Forced update behaviour: automatic, prompt, manual or disabled.</param>
+/// <param name="UpdateChannel">Forced update channel: stable, beta or nightly.</param>
+/// <param name="ProxyUrl">The outbound proxy for downloads and update checks.</param>
+/// <param name="PinnedComponents">Component ids pinned to exact versions by policy.</param>
+public sealed record PlatformPolicy(
+    bool Offline,
+    string? UpdateMode,
+    string? UpdateChannel,
+    string? ProxyUrl,
+    IReadOnlyDictionary<string, string> PinnedComponents)
+{
+    /// <summary>Gets a policy with nothing forced.</summary>
+    public static PlatformPolicy None { get; } = new(false, null, null, null, new Dictionary<string, string>());
+}
+
+/// <summary>
+/// A provisioned managed database, mode A: a private PostgreSQL cluster
+/// under the state root, started and owned by the application.
+/// </summary>
+public sealed class ProvisionedDatabase
+{
+    /// <summary>Initializes the record of a running cluster.</summary>
+    /// <param name="connectionString">The connection string with credentials.</param>
+    /// <param name="port">The loopback port the cluster listens on.</param>
+    /// <param name="dataDirectory">The cluster data directory under the state root.</param>
+    public ProvisionedDatabase(string connectionString, int port, string dataDirectory)
+    {
+        ConnectionString = connectionString;
+        Port = port;
+        DataDirectory = dataDirectory;
+    }
+
+    /// <summary>Gets the connection string, including the random password.</summary>
+    public string ConnectionString { get; }
+
+    /// <summary>Gets the loopback-only port.</summary>
+    public int Port { get; }
+
+    /// <summary>Gets the cluster data directory.</summary>
+    public string DataDirectory { get; }
+}
+
+/// <summary>
+/// Provisions and controls the managed local database cluster (mode A).
+/// The external server (mode B) never goes through this port; it is just
+/// a validated connection string.
+/// </summary>
+public interface IDatabaseProvisioner
+{
+    /// <summary>
+    /// Starts the managed cluster, creating it on first use.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels provisioning.</param>
+    /// <returns>The running cluster's connection details.</returns>
+    /// <exception cref="ProvisioningException">The cluster could not be created or started.</exception>
+    Task<ProvisionedDatabase> ProvisionAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Stops the managed cluster if this provisioner started one.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the stop attempt.</param>
+    /// <returns>A task that completes when the cluster is stopped or was never started.</returns>
+    Task StopAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Thrown when managed database provisioning fails.
+/// </summary>
+public sealed class ProvisioningException : Exception
+{
+    /// <summary>Initializes the exception.</summary>
+    /// <param name="message">The failure explanation, safe to show the user.</param>
+    /// <param name="log">The captured process output for the log file.</param>
+    public ProvisioningException(string message, string? log = null)
+        : base(message)
+    {
+        Log = log;
+    }
+
+    /// <summary>Gets the captured initdb or pg_ctl output, when available.</summary>
+    public string? Log { get; }
+}

@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
@@ -17,9 +18,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\GameStudio.Application\GameStudio.Application.csproj" />
+    <ProjectReference Include="..\GameStudio.Components\GameStudio.Components.csproj" />
     <ProjectReference Include="..\GameStudio.Domain\GameStudio.Domain.csproj" />
     <ProjectReference Include="..\GameStudio.Platform\GameStudio.Platform.csproj" />
     <ProjectReference Include="..\GameStudio.SharedKernel\GameStudio.SharedKernel.csproj" />
   </ItemGroup>
-
 </Project>

@@ -79,7 +79,8 @@ public sealed record AcquisitionOptions(
     TimeSpan? OpenTimeout = null,
     string? MirrorOverride = null)
 {
-    internal static AcquisitionOptions Default { get; } = new();
+    /// <summary>Gets the default options: production timeouts and retries.</summary>
+    public static AcquisitionOptions Default { get; } = new();
 
     internal TimeSpan BaseDelay => RetryDelay ?? TimeSpan.FromMilliseconds(500);
 

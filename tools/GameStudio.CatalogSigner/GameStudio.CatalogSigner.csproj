@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Offline catalog signer: produces the detached Ed25519 signature the
+       application verifies with its embedded public key (ADR 0003). The
+       private key is passed via a file or the ENJIIN_CATALOG_KEY
+       environment variable and is never written by this tool. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>GameStudio.CatalogSigner</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\GameStudio.Infrastructure\GameStudio.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

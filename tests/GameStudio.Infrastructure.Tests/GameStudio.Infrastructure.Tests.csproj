@@ -13,8 +13,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\GameStudio.Components\GameStudio.Components.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.Infrastructure\GameStudio.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.Persistence\GameStudio.Persistence.csproj" />
+  </ItemGroup>
+
+  <!-- Shared download-test fakes from the component test suite. -->
+  <ItemGroup>
+    <Compile Include="..\GameStudio.Components.Tests\Fakes\LocalHttpServer.cs" Link="Fakes\LocalHttpServer.cs" />
+    <Compile Include="..\GameStudio.Components.Tests\Fakes\FakeProcessRunner.cs" Link="Fakes\FakeProcessRunner.cs" />
   </ItemGroup>
 
 </Project>

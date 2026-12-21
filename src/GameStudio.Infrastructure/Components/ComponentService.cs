@@ -1,0 +1,323 @@
+using GameStudio.Application;
+using GameStudio.Components.Acquisition;
+using GameStudio.Components.Catalog;
+using GameStudio.Components.Manifest;
+using GameStudio.Components.Model;
+using GameStudio.Components.Resolution;
+using GameStudio.Components.Store;
+using GameStudio.Platform.Policy;
+using GameStudio.Platform.Processes;
+using Microsoft.Extensions.Logging;
+
+namespace GameStudio.Infrastructure.Components;
+
+/// <summary>
+/// A catalog document pair as downloaded, ready for signature
+/// verification and parsing.
+/// </summary>
+/// <param name="Document">The exact catalog bytes.</param>
+/// <param name="Signature">The detached signature bytes.</param>
+public sealed record CatalogDocument(byte[] Document, byte[] Signature);
+
+/// <summary>
+/// The production <see cref="IComponentService"/>: binds the component
+/// subsystem to the application port. The host supplies the requirements
+/// manifest (embedded in the build) and a catalog loader (network or
+/// file, respecting the machine policy); this service decides what is
+/// resolved, what must be acquired, and what is healthy.
+/// </summary>
+public sealed class ComponentService : IComponentService
+{
+    private readonly RequirementsManifest _manifest;
+    private readonly Func<CancellationToken, Task<CatalogDocument?>> _catalogLoader;
+    private readonly ICatalogVerifier _catalogVerifier;
+    private readonly ManagedComponentStore _store;
+    private readonly MachinePolicy _policy;
+    private readonly IProcessRunner _processRunner;
+    private readonly IReadOnlyDictionary<string, string>? _userPaths;
+    private readonly AcquisitionOptions _options;
+    private readonly ILogger<ComponentService>? _logger;
+
+    /// <summary>
+    /// Initializes the service.
+    /// </summary>
+    /// <param name="manifest">The build's requirements manifest.</param>
+    /// <param name="catalogLoader">Loads the signed catalog; returns null when no source is reachable or configured.</param>
+    /// <param name="catalogVerifier">Verifies catalog signatures with the embedded public key.</param>
+    /// <param name="componentsRoot">The resolved components root.</param>
+    /// <param name="policy">The machine policy.</param>
+    /// <param name="processRunner">Runs probes and health checks.</param>
+    /// <param name="userPaths">User-chosen component directories by id.</param>
+    /// <param name="options">Acquisition tunables.</param>
+    /// <param name="logger">Optional logger.</param>
+    public ComponentService(
+        RequirementsManifest manifest,
+        Func<CancellationToken, Task<CatalogDocument?>> catalogLoader,
+        ICatalogVerifier catalogVerifier,
+        string componentsRoot,
+        MachinePolicy policy,
+        IProcessRunner processRunner,
+        IReadOnlyDictionary<string, string>? userPaths = null,
+        AcquisitionOptions? options = null,
+        ILogger<ComponentService>? logger = null)
+    {
+        _manifest = manifest ?? throw new ArgumentNullException(nameof(manifest));
+        _catalogLoader = catalogLoader ?? throw new ArgumentNullException(nameof(catalogLoader));
+        _catalogVerifier = catalogVerifier ?? throw new ArgumentNullException(nameof(catalogVerifier));
+        _store = new ManagedComponentStore(componentsRoot);
+        _policy = policy ?? throw new ArgumentNullException(nameof(policy));
+        _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
+        _userPaths = userPaths;
+        _options = options ?? AcquisitionOptions.Default;
+        _logger = logger;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(CancellationToken cancellationToken)
+    {
+        var statuses = new List<ComponentStatus>(_manifest.Requirements.Count);
+        var referenced = new List<(ComponentId Id, ComponentVersion Version)>();
+
+        ComponentCatalog? catalog = await LoadCatalogAsync(cancellationToken);
+        var acquirer = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options with { MirrorOverride = _policy.ComponentMirrorUrl });
+        var detector = new SystemComponentDetector(_processRunner);
+        var resolver = new ComponentResolver(_store, detector);
+
+        foreach (var requirement in _manifest.Requirements)
+        {
+            var resolved = resolver.Resolve(requirement, catalog?.Find(requirement.Id), _policy, _userPaths);
+
+            if (resolved is not null)
+            {
+                referenced.Add((resolved.Id, resolved.Version));
+                statuses.Add(ToStatus(resolved, requirement.Required));
+                continue;
+            }
+
+            var acquired = await AcquireAsync(acquirer, catalog, requirement, cancellationToken);
+            if (acquired is { IsUsable: true, Version: not null })
+            {
+                referenced.Add((requirement.Id, ComponentVersion.Parse(acquired.Version)));
+            }
+
+            statuses.Add(acquired!);
+        }
+
+        // Keep the versions this run resolved plus the newest two of each
+        // component; everything older goes.
+        _store.CollectGarbage(referenced);
+
+        return statuses;
+    }
+
+    private async Task<ComponentStatus?> AcquireAsync(
+        ComponentAcquirer acquirer,
+        ComponentCatalog? catalog,
+        ComponentRequirement requirement,
+        CancellationToken cancellationToken)
+    {
+        if (_policy.Offline == true)
+        {
+            return Unusable(requirement,
+                "The machine policy sets offline mode, and the component is not installed. " +
+                "Import it from a local bundle or install it manually.");
+        }
+
+        if (catalog is null)
+        {
+            return Unusable(requirement,
+                "The component catalog could not be loaded or verified; nothing can be downloaded. " +
+                "Install the component manually and point the application at it, or import it offline.");
+        }
+
+        var entry = catalog.Find(requirement.Id);
+        if (entry is null)
+        {
+            return Unusable(requirement, "The component is required by this build but is not in the catalog.");
+        }
+
+        var selection = ComponentResolver.SelectForAcquisition(requirement, entry);
+        if (selection is null)
+        {
+            return Unusable(requirement,
+                $"The catalog has no version of '{requirement.Id}' matching {requirement.Range} for this platform.");
+        }
+
+        var (version, artefact) = selection.Value;
+        var install = await acquirer.InstallAsync(requirement.Id, version, artefact, cancellationToken);
+
+        if (!install.IsUsable)
+        {
+            return Unusable(requirement, install.Message ?? $"Installing '{requirement.Id}' {version} failed.");
+        }
+
+        var healthy = entry.Versions
+            .FirstOrDefault(candidate => candidate.Version == version)?.HealthCheck;
+        if (healthy is not null && install.InstallPath is not null)
+        {
+            var acquirerForHealth = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options);
+            var passed = await acquirerForHealth.RunHealthCheckAsync(install.InstallPath, healthy);
+            if (!passed)
+            {
+                return Unusable(requirement,
+                    $"'{requirement.Id}' {version} was installed but its health check failed. " +
+                    "The install is kept; run the diagnostics command for details.");
+            }
+        }
+
+        return new ComponentStatus(
+            requirement.Id.Value,
+            version.ToString(),
+            Application.ComponentOrigin.Managed,
+            install.InstallPath,
+            IsUsable: true,
+            $"Installed from the catalog to {install.InstallPath}.");
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<ComponentStatus> ListInstalled()
+    {
+        return _store.List()
+            .Select(entry => new ComponentStatus(
+                entry.Id.Value,
+                entry.Version.ToString(),
+                Application.ComponentOrigin.Managed,
+                _store.GetInstallDirectory(entry.Id, entry.Version),
+                IsUsable: true,
+                $"{entry.Source} install from {entry.InstalledUtc:yyyy-MM-dd}."))
+            .ToList();
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> VerifyAsync(string id)
+    {
+        if (!ComponentId.TryParse(id, out var componentId))
+        {
+            return false;
+        }
+
+        var installed = _store.FindAll(componentId);
+        if (installed.Count == 0)
+        {
+            return false;
+        }
+
+        var newest = installed[0];
+        var catalog = await LoadCatalogAsync(CancellationToken.None);
+        var entry = catalog?.Find(componentId);
+        var healthCheck = entry?.Versions.FirstOrDefault(version => version.Version == newest.Version)?.HealthCheck;
+        if (healthCheck is null)
+        {
+            return Directory.Exists(_store.GetInstallDirectory(componentId, newest.Version));
+        }
+
+        var acquirer = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options);
+        return await acquirer.RunHealthCheckAsync(_store.GetInstallDirectory(componentId, newest.Version), healthCheck);
+    }
+
+    /// <inheritdoc />
+    public async Task<ComponentStatus> ImportAsync(
+        string id,
+        string version,
+        string sourcePath,
+        string entryPoint,
+        CancellationToken cancellationToken)
+    {
+        var componentId = ComponentId.Parse(id);
+        var parsedVersion = ComponentVersion.Parse(version);
+
+        var acquirer = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options);
+        var import = await acquirer.ImportAsync(
+            componentId,
+            parsedVersion,
+            sourcePath,
+            DetermineArchiveType(sourcePath),
+            entryPoint,
+            cancellationToken);
+
+        return new ComponentStatus(
+            id,
+            version,
+            import.IsUsable ? Application.ComponentOrigin.Managed : null,
+            import.InstallPath,
+            import.IsUsable,
+            import.IsUsable ? $"Imported to {import.InstallPath}." : import.Message ?? "The import failed.");
+    }
+
+    /// <inheritdoc />
+    public int CollectGarbage()
+    {
+        var referenced = _manifest.Requirements
+            .SelectMany(requirement => _store.FindAll(requirement.Id)
+                .Where(entry => requirement.Range.IsSatisfiedBy(entry.Version))
+                .Select(entry => (requirement.Id, entry.Version)))
+            .ToList();
+
+        return _store.CollectGarbage(referenced);
+    }
+
+    private async Task<ComponentCatalog?> LoadCatalogAsync(CancellationToken cancellationToken)
+    {
+        if (_policy.Offline == true)
+        {
+            return null;
+        }
+
+        var document = await _catalogLoader(cancellationToken);
+        if (document is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return SignedCatalog.Load(document.Document, document.Signature, _catalogVerifier);
+        }
+        catch (InvalidCatalogException ex)
+        {
+            _logger?.LogWarning("The component catalog was rejected: {Message}", ex.Message);
+            return null;
+        }
+    }
+
+    private static ComponentStatus Unusable(ComponentRequirement requirement, string message)
+    {
+        return new ComponentStatus(
+            requirement.Id.Value,
+            null,
+            null,
+            null,
+            IsUsable: false,
+            message);
+    }
+
+    private static ComponentStatus ToStatus(ResolvedComponent resolved, bool required)
+    {
+        var origin = resolved.Origin switch
+        {
+            GameStudio.Components.Resolution.ComponentOrigin.Managed => Application.ComponentOrigin.Managed,
+            GameStudio.Components.Resolution.ComponentOrigin.External => Application.ComponentOrigin.External,
+            GameStudio.Components.Resolution.ComponentOrigin.Bundled => Application.ComponentOrigin.Bundled,
+            _ => Application.ComponentOrigin.External,
+        };
+
+        return new ComponentStatus(
+            resolved.Id.Value,
+            resolved.Version.ToString(),
+            origin,
+            resolved.Path,
+            IsUsable: true,
+            resolved.Note);
+    }
+
+    private static ArchiveType DetermineArchiveType(string path)
+    {
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        return extension switch
+        {
+            ".zip" => ArchiveType.Zip,
+            ".gz" or ".tgz" => ArchiveType.TarGz,
+            _ => ArchiveType.Raw,
+        };
+    }
+}
