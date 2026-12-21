@@ -2,6 +2,7 @@ using GameStudio.Domain;
 using GameStudio.SharedKernel;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using Platform = GameStudio.Domain.Platform;
 
 namespace GameStudio.Application.Tests;
 

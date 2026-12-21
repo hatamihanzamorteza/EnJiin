@@ -9,21 +9,37 @@
 
       <StackPanel Spacing="4">
         <TextBlock Text="Workspace root" Classes="fieldLabel" />
-        <TextBox Text="{Binding WorkspaceRoot}" PlaceholderText="generated_projects" />
+        <TextBox Text="{Binding WorkspaceRoot}" Watermark="The folder your game projects are generated in" />
       </StackPanel>
 
       <StackPanel Spacing="4">
-        <TextBlock Text="Connection string" Classes="fieldLabel" />
-        <TextBox Text="{Binding ConnectionString}" PlaceholderText="Host=localhost;Database=enjiin;..." />
+        <TextBlock Text="Database" Classes="fieldLabel" />
+        <ComboBox Width="240"
+                  ItemsSource="{Binding DatabaseModes}"
+                  SelectedItem="{Binding DatabaseMode}" />
       </StackPanel>
 
-      <CheckBox Content="Apply database migrations on startup" IsChecked="{Binding ApplyMigrationsOnStartup}" />
+      <StackPanel Spacing="4" IsVisible="{Binding IsExternalDatabase}">
+        <TextBlock Text="External connection string" Classes="fieldLabel" />
+        <TextBox Text="{Binding ExternalConnectionString}"
+                 Watermark="Host=localhost;Port=5432;Database=gamestudio;..."
+                 UseFloatingWatermark="True" />
+        <TextBlock Text="Stored in the OS secret store, never in a plain-text file."
+                   Classes="hintText" TextWrapping="Wrap" />
+      </StackPanel>
 
       <StackPanel Spacing="4">
         <TextBlock Text="Theme" Classes="fieldLabel" />
         <ComboBox Width="180"
                   ItemsSource="{Binding ThemeModes}"
                   SelectedItem="{Binding ThemeMode}" />
+      </StackPanel>
+
+      <StackPanel Spacing="4">
+        <TextBlock Text="Update channel" Classes="fieldLabel" />
+        <ComboBox Width="180"
+                  ItemsSource="{Binding UpdateChannels}"
+                  SelectedItem="{Binding UpdateChannel}" />
       </StackPanel>
 
       <Button Content="Save" Classes="primary" Command="{Binding SaveCommand}" HorizontalAlignment="Left" />

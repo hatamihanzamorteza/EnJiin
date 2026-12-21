@@ -1,0 +1,37 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="GameStudio.Desktop.Startup.StartupFailureWindow"
+        Title="EnJiin cannot start"
+        Width="640" Height="460"
+        CanResize="True"
+        ShowInTaskbar="True"
+        WindowStartupLocation="CenterScreen">
+
+  <Grid RowDefinitions="Auto,*,Auto" Margin="24">
+    <StackPanel Grid.Row="0" Spacing="8">
+      <TextBlock Text="EnJiin cannot start"
+                 FontSize="20" FontWeight="Bold" />
+      <TextBlock x:Name="StepText" FontSize="13" Opacity="0.8" />
+      <Border Background="#18FF0000" CornerRadius="4" Padding="12,8" Margin="0,8,0,0">
+        <TextBlock x:Name="MessageText"
+                   TextWrapping="Wrap"
+                   FontSize="14" />
+      </Border>
+    </StackPanel>
+
+    <TextBox Grid.Row="1"
+             x:Name="DiagnosticsText"
+             IsReadOnly="True"
+             TextWrapping="Wrap"
+             AcceptsReturn="True"
+             Margin="0,16"
+             FontFamily="monospace" />
+
+    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="12">
+      <Button Content="Open logs" Click="OnOpenLogs" />
+      <Button Content="Copy diagnostics" Click="OnCopyDiagnostics" />
+      <Button Content="Close" Click="OnClose" IsDefault="True" />
+    </StackPanel>
+  </Grid>
+
+</Window>

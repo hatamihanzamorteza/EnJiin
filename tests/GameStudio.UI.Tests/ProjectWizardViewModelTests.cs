@@ -3,6 +3,7 @@ using GameStudio.Domain;
 using GameStudio.SharedKernel;
 using GameStudio.UI.ViewModels;
 using Xunit;
+using Platform = GameStudio.Domain.Platform;
 
 namespace GameStudio.UI.Tests;
 

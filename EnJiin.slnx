@@ -7,14 +7,17 @@
     <Project Path="src/GameStudio.Domain/GameStudio.Domain.csproj" />
     <Project Path="src/GameStudio.Infrastructure/GameStudio.Infrastructure.csproj" />
     <Project Path="src/GameStudio.Persistence/GameStudio.Persistence.csproj" />
+    <Project Path="src/GameStudio.Platform/GameStudio.Platform.csproj" />
     <Project Path="src/GameStudio.SharedKernel/GameStudio.SharedKernel.csproj" />
     <Project Path="src/GameStudio.UI/GameStudio.UI.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/GameStudio.Application.Tests/GameStudio.Application.Tests.csproj" />
     <Project Path="tests/GameStudio.Architecture.Tests/GameStudio.Architecture.Tests.csproj" />
+    <Project Path="tests/GameStudio.Desktop.Tests/GameStudio.Desktop.Tests.csproj" />
     <Project Path="tests/GameStudio.Domain.Tests/GameStudio.Domain.Tests.csproj" />
     <Project Path="tests/GameStudio.Infrastructure.Tests/GameStudio.Infrastructure.Tests.csproj" />
+    <Project Path="tests/GameStudio.Platform.Tests/GameStudio.Platform.Tests.csproj" />
     <Project Path="tests/GameStudio.UI.Tests/GameStudio.UI.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">

@@ -1,13 +1,13 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
-using GameStudio.Desktop;
+using GameStudio.Desktop.Startup;
 using GameStudio.Persistence;
 using GameStudio.UI;
 using GameStudio.UI.Services;
 using GameStudio.UI.ViewModels;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -15,22 +15,68 @@ using Microsoft.Extensions.Logging;
 namespace GameStudio.Desktop;
 
 /// <summary>
-/// Composition root of the desktop client: builds the generic host, wires
-/// the shell window and runs optional startup work (theme from settings,
-/// database migrations when enabled).
+/// Composition root of the desktop client. Runs the ordered startup
+/// pipeline behind the splash window, then builds the host and shows the
+/// shell. Failures surface in the actionable startup dialog with the
+/// redacted diagnostics and the log folder.
 /// </summary>
 public class App : Avalonia.Application
 {
     private IHost? _host;
+    private SingleInstanceStep? _singleInstanceStep;
+    private FileLoggingStep? _fileLoggingStep;
 
+    /// <inheritdoc />
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
     }
 
-    public override void OnFrameworkInitializationCompleted()
+    /// <inheritdoc />
+    public override async void OnFrameworkInitializationCompleted()
     {
-        _host = HostComposition.BuildHost();
+        var splash = new StartupSplashWindow();
+        splash.Show();
+
+        var pipeline = new StartupPipeline(
+        [
+            _singleInstanceStep = new SingleInstanceStep(),
+            new ResolveStorageStep(),
+            _fileLoggingStep = new FileLoggingStep(),
+            new LoadSettingsStep(),
+            new ReconcileComponentsStep(),
+            new StartDatabaseStep(),
+            new MigrateDatabaseStep(),
+        ]);
+
+        var context = new StartupContext();
+        StartupResult result;
+
+        try
+        {
+            result = await Task.Run(() => pipeline.RunAsync(
+                context,
+                (index, name) => Dispatcher.UIThread.Post(() => splash.SetStep(name))))
+                .ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            result = new StartupResult(
+                false,
+                "Startup",
+                StartupStepResult.Failure("Startup failed unexpectedly: " + ex.Message, ex),
+                context.BuildDiagnostics());
+        }
+
+        if (!result.Succeeded)
+        {
+            splash.Close();
+            ShowStartupFailure(context, result);
+            base.OnFrameworkInitializationCompleted();
+            return;
+        }
+
+        _host = HostComposition.BuildHost(context);
         var services = _host.Services;
 
         var settings = services.GetRequiredService<ISettingsService>().Load();
@@ -46,34 +92,46 @@ public class App : Avalonia.Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.MainWindow = mainWindow;
-            desktop.Exit += (_, _) =>
-            {
-                _host?.StopAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
-                _host?.Dispose();
-            };
+            desktop.Exit += OnDesktopExit;
         }
 
-        if (settings.ApplyMigrationsOnStartup)
-        {
-            _ = RunStartupMigrationsAsync(services);
-        }
-
+        splash.Close();
+        mainWindow.Show();
         base.OnFrameworkInitializationCompleted();
     }
 
-    private static async Task RunStartupMigrationsAsync(IServiceProvider services)
+    private void ShowStartupFailure(StartupContext context, StartupResult result)
+    {
+        var logDirectory = context.FileLog is null
+            ? null
+            : Path.GetDirectoryName(context.FileLog.CurrentFilePath);
+
+        var failureWindow = new StartupFailureWindow(
+            result.FailedStep ?? "Startup",
+            result.Failure?.FailureMessage ?? "Startup failed.",
+            result.Diagnostics,
+            logDirectory);
+
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            desktop.MainWindow = failureWindow;
+            desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+        }
+
+        failureWindow.Show();
+    }
+
+    private void OnDesktopExit(object? sender, EventArgs e)
     {
         try
         {
-            await using var scope = services.CreateAsyncScope();
-            var database = scope.ServiceProvider.GetRequiredService<GameStudioDbContext>();
-            await database.Database.MigrateAsync();
+            _host?.StopAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
         }
-        catch (Exception ex)
+        finally
         {
-            await Dispatcher.UIThread.InvokeAsync(() =>
-                services.GetRequiredService<ILogger<App>>().LogError(
-                    ex, "Database migration on startup failed"));
+            _host?.Dispose();
+            _fileLoggingStep?.Log?.Dispose();
+            _singleInstanceStep?.Guard?.Dispose();
         }
     }
 }

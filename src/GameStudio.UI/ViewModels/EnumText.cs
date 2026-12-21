@@ -1,4 +1,5 @@
 using GameStudio.Domain;
+using Platform = GameStudio.Domain.Platform;
 
 namespace GameStudio.UI.ViewModels;
 

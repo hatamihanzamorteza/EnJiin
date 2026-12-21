@@ -156,6 +156,18 @@ public sealed class TemplateProvider : ITemplateProvider
                 $"The template id '{templateId}' is invalid; ids must be plain file names without path separators.");
         }
 
+        // User templates override the shipped ones so a workspace's
+        // documentation skeleton can survive application updates.
+        string? userRoot = GetUserRootOrNull();
+        if (userRoot is not null)
+        {
+            string userPath = Path.Combine(userRoot, MarkdownFolderName, templateId + MarkdownFileExtension);
+            if (File.Exists(userPath))
+            {
+                return File.ReadAllText(userPath);
+            }
+        }
+
         string root = Path.GetFullPath(_options.Value.RootPath);
         string path = Path.Combine(root, MarkdownFolderName, templateId + MarkdownFileExtension);
 
@@ -178,15 +190,42 @@ public sealed class TemplateProvider : ITemplateProvider
 
     private List<TemplatePack> LoadPacks()
     {
-        string packsDirectory = Path.Combine(Path.GetFullPath(_options.Value.RootPath), PacksFolderName);
+        List<TemplatePack> packs = LoadPacksFrom(Path.GetFullPath(_options.Value.RootPath), "application");
+
+        string? userRoot = GetUserRootOrNull();
+        if (userRoot is not null)
+        {
+            foreach (TemplatePack userPack in LoadPacksFrom(userRoot, "user"))
+            {
+                packs.RemoveAll(existing =>
+                    string.Equals(existing.Id, userPack.Id, StringComparison.Ordinal));
+                packs.Add(userPack);
+            }
+        }
+
+        return packs;
+    }
+
+    private string? GetUserRootOrNull()
+    {
+        string userRoot = _options.Value.UserRootPath;
+        return string.IsNullOrWhiteSpace(userRoot) ? null : Path.GetFullPath(userRoot);
+    }
+
+    private List<TemplatePack> LoadPacksFrom(string root, string origin)
+    {
+        string packsDirectory = Path.Combine(root, PacksFolderName);
 
         List<TemplatePack> packs = [];
 
         if (!Directory.Exists(packsDirectory))
         {
-            _logger.LogWarning(
-                "The template packs directory {PacksDirectory} does not exist; no template packs are available.",
-                packsDirectory);
+            if (origin == "application")
+            {
+                _logger.LogWarning(
+                    "The template packs directory {PacksDirectory} does not exist; no template packs are available.",
+                    packsDirectory);
+            }
 
             return packs;
         }
@@ -206,8 +245,9 @@ public sealed class TemplateProvider : ITemplateProvider
         }
 
         _logger.LogDebug(
-            "Loaded {PackCount} template packs from {PacksDirectory}.",
+            "Loaded {PackCount} {Origin} template packs from {PacksDirectory}.",
             packs.Count,
+            origin,
             packsDirectory);
 
         return packs;
