@@ -23,8 +23,10 @@
     <ProjectReference Include="..\..\src\GameStudio.Domain\GameStudio.Domain.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.Infrastructure\GameStudio.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.Persistence\GameStudio.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\GameStudio.Platform\GameStudio.Platform.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.SharedKernel\GameStudio.SharedKernel.csproj" />
     <ProjectReference Include="..\..\src\GameStudio.UI\GameStudio.UI.csproj" />
+    <ProjectReference Include="..\..\tools\GameStudio.TemplateValidator\GameStudio.TemplateValidator.csproj" />
   </ItemGroup>
 
 </Project>
