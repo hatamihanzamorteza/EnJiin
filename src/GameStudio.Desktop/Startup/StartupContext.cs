@@ -24,6 +24,12 @@ public sealed class StartupContext
     /// <summary>Gets or sets the validated database connection string of this startup.</summary>
     public string? DatabaseConnectionString { get; set; }
 
+    /// <summary>Gets or sets the component statuses produced by reconciliation.</summary>
+    public IReadOnlyList<GameStudio.Application.ComponentStatus>? ComponentStatuses { get; set; }
+
+    /// <summary>Gets or sets the managed database provisioner, when one was started.</summary>
+    public GameStudio.Application.IDatabaseProvisioner? DatabaseProvisioner { get; set; }
+
     /// <summary>Gets a value indicating whether the first-run flow ran during this startup.</summary>
     public bool IsFirstRun { get; set; }
 

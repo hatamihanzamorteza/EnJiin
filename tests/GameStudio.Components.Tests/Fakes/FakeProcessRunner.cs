@@ -27,7 +27,8 @@ public sealed class FakeProcessRunner : IProcessRunner
         string executablePath,
         IReadOnlyList<string> arguments,
         TimeSpan timeout,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         _runs.Add(executablePath);
 

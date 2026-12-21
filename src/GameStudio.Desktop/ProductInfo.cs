@@ -21,6 +21,16 @@ public static class ProductInfo
     /// <summary>Gets the product display name.</summary>
     public const string ProductName = "EnJiin";
 
+    /// <summary>
+    /// The hex-encoded Ed25519 public key that verifies the component
+    /// catalog. PLACEHOLDER: an all-zero key never matches a real
+    /// signature, so catalog downloads are rejected until the owner
+    /// generates a key pair with tools/GameStudio.CatalogSigner and sets
+    /// the real value here. The release workflow fails while the
+    /// placeholder is in place.
+    /// </summary>
+    public const string CatalogPublicKey = "0000000000000000000000000000000000000000000000000000000000000000";
+
     private static string ReadInformationalVersion()
     {
         var attribute = Assembly.GetExecutingAssembly()

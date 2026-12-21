@@ -1,3 +1,4 @@
+using GameStudio.Application;
 using GameStudio.Desktop.Startup;
 using GameStudio.Platform.Storage;
 using GameStudio.UI.Services;
@@ -124,7 +125,8 @@ public sealed class StartupStepsTests : IDisposable
         Environment.SetEnvironmentVariable("GAMESTUDIO_CONNECTION_STRING", null);
         var step = new StartDatabaseStep(
             stateRoot => new GameStudio.Infrastructure.FileSecretStore(stateRoot),
-            _ => new DbContextOptionsBuilder<GameStudio.Persistence.GameStudioDbContext>().UseSqlite("DataSource=:memory:"));
+            _ => new DbContextOptionsBuilder<GameStudio.Persistence.GameStudioDbContext>().UseSqlite("DataSource=:memory:"),
+            _ => throw new InvalidOperationException("the external mode never provisions"));
 
         var result = await step.RunAsync(context);
 
@@ -134,7 +136,7 @@ public sealed class StartupStepsTests : IDisposable
     }
 
     [Fact]
-    public async Task StartDatabase_fails_when_the_managed_mode_is_unavailable()
+    public async Task StartDatabase_fails_when_the_managed_mode_has_no_usable_component()
     {
         var storage = ResolvedState(_stateRoot);
         var context = new StartupContext
@@ -150,12 +152,76 @@ public sealed class StartupStepsTests : IDisposable
         };
         var step = new StartDatabaseStep(
             stateRoot => new GameStudio.Infrastructure.FileSecretStore(stateRoot),
-            _ => new DbContextOptionsBuilder<GameStudio.Persistence.GameStudioDbContext>().UseSqlite("DataSource=:memory:"));
+            _ => new DbContextOptionsBuilder<GameStudio.Persistence.GameStudioDbContext>().UseSqlite("DataSource=:memory:"),
+            _ => throw new InvalidOperationException("provisioning must not be reached without a component"));
 
         var result = await step.RunAsync(context);
 
         Assert.False(result.Succeeded);
-        Assert.Contains("managed local database", result.FailureMessage);
+        Assert.Contains("usable PostgreSQL component", result.FailureMessage);
+    }
+
+    [Fact]
+    public async Task StartDatabase_managed_mode_provisions_and_validates()
+    {
+        var storage = ResolvedState(_stateRoot);
+        var context = new StartupContext
+        {
+            Storage = storage,
+            Settings = new AppSettings(
+                storage.WorkspaceRoot,
+                DatabaseMode.Managed,
+                AppSettings.ExternalDatabaseSecretKeyName,
+                IThemeService.SystemMode,
+                AppSettings.DefaultUpdateChannel,
+                FirstRunCompleted: true),
+            ComponentStatuses =
+            [
+                new ComponentStatus("postgresql", "17.5.0", ComponentOrigin.Managed, "/nonexistent/postgres", IsUsable: true, "Managed store."),
+            ],
+        };
+
+        var provisioned = new ProvisionedDatabase(
+            "Host=127.0.0.1;Port=5433;Database=gamestudio;Username=enjiin;Password=x",
+            5433,
+            Path.Combine(_stateRoot, "cluster"));
+        var stopCalls = 0;
+        var provisioner = new FakeProvisioner(() => provisioned, () => stopCalls++);
+
+        var step = new StartDatabaseStep(
+            stateRoot => new GameStudio.Infrastructure.FileSecretStore(stateRoot),
+            _ => new DbContextOptionsBuilder<GameStudio.Persistence.GameStudioDbContext>().UseSqlite("DataSource=:memory:"),
+            _ => provisioner);
+
+        var result = await step.RunAsync(context);
+
+        Assert.True(result.Succeeded, result.FailureMessage);
+        Assert.Equal(provisioned.ConnectionString, context.DatabaseConnectionString);
+        Assert.Same(provisioner, context.DatabaseProvisioner);
+        Assert.Equal(0, stopCalls);
+    }
+
+    private sealed class FakeProvisioner : IDatabaseProvisioner
+    {
+        private readonly Func<ProvisionedDatabase> _provision;
+        private readonly Action _stop;
+
+        public FakeProvisioner(Func<ProvisionedDatabase> provision, Action stop)
+        {
+            _provision = provision;
+            _stop = stop;
+        }
+
+        public Task<ProvisionedDatabase> ProvisionAsync(CancellationToken cancellationToken)
+        {
+            return Task.FromResult(_provision());
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            _stop();
+            return Task.CompletedTask;
+        }
     }
 
     private static ResolvedStorage ResolvedState(string stateRoot) => new(

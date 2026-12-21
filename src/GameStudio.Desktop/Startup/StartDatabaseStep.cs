@@ -8,14 +8,16 @@ namespace GameStudio.Desktop.Startup;
 
 /// <summary>
 /// Starts the database the application will use: the managed local
-/// instance in managed mode, or a connection to the user's external server
-/// in external mode. In this delivery phase the managed provisioner is not
-/// wired yet, so managed mode resolves to a clear, actionable failure; the
-/// external mode is fully functional and validated.
+/// instance in managed mode (provisioned from the reconciled PostgreSQL
+/// component, loopback-only, random port, passwords in the secret
+/// store), or a connection to the user's external server in external
+/// mode. Either way the connection is validated before the pipeline
+/// continues.
 /// </summary>
 public sealed class StartDatabaseStep(
     Func<string, ISecretStore> secretStoreFactory,
-    Func<string, DbContextOptionsBuilder<GameStudioDbContext>> optionsBuilderFactory) : IStartupStep
+    Func<string, DbContextOptionsBuilder<GameStudioDbContext>> optionsBuilderFactory,
+    Func<StartupContext, IDatabaseProvisioner> provisionerFactory) : IStartupStep
 {
     /// <summary>Gets the step display name.</summary>
     public string Name => "Starting the database";
@@ -25,12 +27,37 @@ public sealed class StartDatabaseStep(
     /// </summary>
     /// <param name="secretStoreFactory">Creates the secret store for a state root.</param>
     /// <param name="optionsBuilderFactory">Creates the EF options builder for a connection string.</param>
+    /// <param name="provisionerFactory">Creates the managed database provisioner when managed mode is used.</param>
     public StartDatabaseStep()
         : this(
             stateRoot => new GameStudio.Infrastructure.FileSecretStore(stateRoot),
             connectionString => new DbContextOptionsBuilder<GameStudioDbContext>()
-                .UseNpgsql(connectionString))
+                .UseNpgsql(connectionString),
+            context => new GameStudio.Infrastructure.Database.ManagedPostgresProvisioner(
+                context.Storage!.StateRoot,
+                () => ResolvePostgres(context),
+                new GameStudio.Infrastructure.FileSecretStore(context.Storage.StateRoot),
+                new GameStudio.Platform.Processes.SystemProcessRunner()))
     {
+    }
+
+    private static GameStudio.Components.Resolution.ResolvedComponent? ResolvePostgres(StartupContext context)
+    {
+        var status = context.ComponentStatuses?.FirstOrDefault(
+            component => component.Id == "postgresql" && component.IsUsable);
+
+        if (status?.Path is null)
+        {
+            return null;
+        }
+
+        return new GameStudio.Components.Resolution.ResolvedComponent(
+            GameStudio.Components.Model.ComponentId.Parse(status.Id),
+            GameStudio.Components.Model.ComponentVersion.Parse(status.Version!),
+            GameStudio.Components.Resolution.ComponentOrigin.Managed,
+            status.Path,
+            "bin/postgres",
+            status.Message);
     }
 
     /// <summary>
@@ -49,13 +76,7 @@ public sealed class StartDatabaseStep(
 
         if (context.Settings.DatabaseMode == DatabaseMode.Managed)
         {
-            // The managed local instance arrives with the component
-            // subsystem. Failing loudly beats silently connecting to a
-            // server that was never configured.
-            return StartupStepResult.Failure(
-                "The managed local database is not available in this build. " +
-                "Open Settings, choose 'External server' and enter the connection string, " +
-                "or start the development stack with 'docker compose up -d'.");
+            return await StartManagedAsync(context);
         }
 
         var secretStore = secretStoreFactory(context.Storage.StateRoot);
@@ -105,5 +126,54 @@ public sealed class StartDatabaseStep(
         context.DatabaseConnectionString = connectionString;
         context.Log("INFO", "Database connection validated.");
         return StartupStepResult.Success;
+    }
+
+    private async Task<StartupStepResult> StartManagedAsync(StartupContext context)
+    {
+        var postgres = context.ComponentStatuses?.FirstOrDefault(
+            component => component.Id == "postgresql" && component.IsUsable);
+        if (postgres is null)
+        {
+            return StartupStepResult.Failure(
+                "The managed database needs a usable PostgreSQL component, and component " +
+                "reconciliation did not provide one. Check the components section of Settings, " +
+                "or switch to an external server there.");
+        }
+
+        var provisioner = provisionerFactory(context);
+        try
+        {
+            var provisioned = await provisioner.ProvisionAsync(context.CancellationToken)
+                .ConfigureAwait(false);
+
+            var options = optionsBuilderFactory(provisioned.ConnectionString).Options;
+            await using var probe = new GameStudioDbContext(options);
+            var canConnect = await probe.Database.CanConnectAsync(context.CancellationToken)
+                .ConfigureAwait(false);
+
+            if (!canConnect)
+            {
+                await provisioner.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                return StartupStepResult.Failure(
+                    "The managed database started but did not accept connections. " +
+                    "Try again, or switch to an external server in Settings.");
+            }
+
+            context.DatabaseProvisioner = provisioner;
+            ConnectionString = provisioned.ConnectionString;
+            context.DatabaseConnectionString = provisioned.ConnectionString;
+            context.Log("INFO", $"Managed database running on 127.0.0.1:{provisioned.Port}.");
+            return StartupStepResult.Success;
+        }
+        catch (ProvisioningException ex)
+        {
+            context.Log("ERROR", "Managed database provisioning failed: " + ex.Log);
+            return StartupStepResult.Failure(ex.Message, ex);
+        }
+        catch (Exception ex)
+        {
+            return StartupStepResult.Failure(
+                "Starting the managed database failed: " + ex.Message, ex);
+        }
     }
 }

@@ -30,12 +30,14 @@ public interface IProcessRunner
     /// <param name="arguments">The argument list; each element is passed verbatim.</param>
     /// <param name="timeout">How long to wait before killing the process.</param>
     /// <param name="cancellationToken">Cancels the wait and kills the process.</param>
+    /// <param name="environment">Extra environment variables for the child only, used for secrets that must not appear in argument lists.</param>
     /// <returns>The exit code and captured output.</returns>
     Task<ProcessResult> RunAsync(
         string executablePath,
         IReadOnlyList<string> arguments,
         TimeSpan timeout,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string>? environment = null);
 }
 
 /// <summary>
@@ -48,7 +50,8 @@ public sealed class SystemProcessRunner : IProcessRunner
         string executablePath,
         IReadOnlyList<string> arguments,
         TimeSpan timeout,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
 
@@ -65,6 +68,14 @@ public sealed class SystemProcessRunner : IProcessRunner
         foreach (var argument in arguments)
         {
             process.StartInfo.ArgumentList.Add(argument);
+        }
+
+        if (environment is not null)
+        {
+            foreach (var (name, value) in environment)
+            {
+                process.StartInfo.Environment[name] = value;
+            }
         }
 
         if (!process.Start())

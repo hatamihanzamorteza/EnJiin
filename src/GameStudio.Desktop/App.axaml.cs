@@ -25,6 +25,7 @@ public class App : Avalonia.Application
     private IHost? _host;
     private SingleInstanceStep? _singleInstanceStep;
     private FileLoggingStep? _fileLoggingStep;
+    private StartupContext? _startupContext;
 
     /// <inheritdoc />
     public override void Initialize()
@@ -50,6 +51,7 @@ public class App : Avalonia.Application
         ]);
 
         var context = new StartupContext();
+        _startupContext = context;
         StartupResult result;
 
         try
@@ -123,6 +125,16 @@ public class App : Avalonia.Application
 
     private void OnDesktopExit(object? sender, EventArgs e)
     {
+        try
+        {
+            _startupContext?.DatabaseProvisioner?.StopAsync(CancellationToken.None).GetAwaiter().GetResult();
+        }
+        catch (Exception)
+        {
+            // A cluster that refuses to stop is left for pg_ctl on the
+            // next start; the exit path never blocks the user.
+        }
+
         try
         {
             _host?.StopAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
