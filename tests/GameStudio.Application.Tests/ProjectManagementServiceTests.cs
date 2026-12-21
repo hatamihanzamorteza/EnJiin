@@ -101,7 +101,8 @@ public sealed class ProjectManagementServiceTests
         // Arrange
         ProjectManagementService service = CreateService();
         CreateProjectCommand command = TestData.CreateProjectCommand(name: " ")
-            with { TargetPlatforms = Array.Empty<Platform>() };
+            with
+        { TargetPlatforms = Array.Empty<Platform>() };
 
         // Act
         Result<CreatedProjectResult> result = await service.CreateProjectAsync(command, CancellationToken.None);

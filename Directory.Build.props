@@ -23,8 +23,23 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
   </PropertyGroup>
 
+  <!--
+    Version numbers are derived from git tags by MinVer. There is a single
+    source of truth: a tag named v0.2.1 on a commit produces version
+    0.2.1 for every assembly, installer package and update feed entry.
+  -->
   <PropertyGroup>
-    <Version>0.1.0</Version>
+    <!-- Raise the floor so untagged development builds report 0.1.0-alpha.N
+         instead of 0.0.0; a tag named v0.2.1 makes every artifact 0.2.1. -->
+    <MinVerMinimumMajorMinor>0.1</MinVerMinimumMajorMinor>
+    <MinVerTagPrefix>v</MinVerTagPrefix>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MinVer" PrivateAssets="all" />
+  </ItemGroup>
+
+  <PropertyGroup>
     <Authors>hatamihanzamorteza</Authors>
     <Company>hatamihanzamorteza</Company>
     <Product>EnJiin</Product>

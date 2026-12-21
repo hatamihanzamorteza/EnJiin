@@ -12,6 +12,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/GameStudio.Application.Tests/GameStudio.Application.Tests.csproj" />
+    <Project Path="tests/GameStudio.Architecture.Tests/GameStudio.Architecture.Tests.csproj" />
     <Project Path="tests/GameStudio.Domain.Tests/GameStudio.Domain.Tests.csproj" />
     <Project Path="tests/GameStudio.Infrastructure.Tests/GameStudio.Infrastructure.Tests.csproj" />
     <Project Path="tests/GameStudio.UI.Tests/GameStudio.UI.Tests.csproj" />

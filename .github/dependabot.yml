@@ -1,0 +1,31 @@
+version: 2
+
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      microsoft-extensions:
+        patterns:
+          - 'Microsoft.Extensions.*'
+          - 'Microsoft.EntityFrameworkCore.*'
+          - 'Microsoft.AspNetCore.*'
+      avalonia:
+        patterns:
+          - 'Avalonia*'
+          - 'CommunityToolkit.*'
+    open-pull-requests-limit: 10
+    labels:
+      - dependencies
+      - nuget
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    labels:
+      - dependencies
+      - ci

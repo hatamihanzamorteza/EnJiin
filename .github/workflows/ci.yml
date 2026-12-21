@@ -1,0 +1,85 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  build-test:
+    name: build-test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore EnJiin.slnx
+
+      - name: Build (warnings as errors)
+        run: dotnet build EnJiin.slnx -c Release --no-restore
+
+      - name: Test
+        run: >
+          dotnet test EnJiin.slnx -c Release --no-build
+          --collect:"XPlat Code Coverage"
+          --results-directory ./coverage
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.os }}
+          path: coverage/**/coverage.cobertura.xml
+          if-no-files-found: warn
+
+  gates:
+    name: format and vulnerable-package gates
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore EnJiin.slnx
+
+      - name: Verify formatting
+        run: dotnet format EnJiin.slnx --verify-no-changes --no-restore
+
+      - name: Fail on vulnerable packages
+        run: |
+          set -euo pipefail
+          output=$(dotnet list EnJiin.slnx package --vulnerable --include-transitive)
+          echo "$output"
+          if echo "$output" | grep -qi 'has the following vulnerable packages'; then
+            echo "::error::Vulnerable packages detected - see log above."
+            exit 1
+          fi
