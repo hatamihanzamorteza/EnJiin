@@ -82,7 +82,7 @@ public sealed class ReconcileComponentsStep : IStartupStep
         var service = new ComponentService(
             manifest,
             CatalogLoader.Create(policy),
-            new Ed25519CatalogVerifier(ProductInfo.CatalogPublicKey),
+            new Ed25519CatalogVerifier(ResolveCatalogPublicKey(policy)),
             context.Storage!.ComponentsRoot,
             policy,
             new GameStudio.Platform.Processes.SystemProcessRunner(),
@@ -91,6 +91,39 @@ public sealed class ReconcileComponentsStep : IStartupStep
             MergeUserPaths(settings, policy));
 
         return await service.ReconcileAsync(settings.DatabaseMode, context.CancellationToken);
+    }
+
+    /// <summary>
+    /// The public key that verifies the component catalog: the machine
+    /// policy can pin its own (the e2e tests' throwaway keys go through
+    /// that seam); a Debug-only environment variable exists for local
+    /// development. Release builds never accept a user-level override of
+    /// the trust root - only the embedded key or the policy's.
+    /// </summary>
+    /// <param name="policy">The loaded machine policy.</param>
+    /// <returns>The 64-hex-character public key to verify with.</returns>
+    internal static string ResolveCatalogPublicKey(GameStudio.Platform.Policy.MachinePolicy policy)
+    {
+        var key = policy.CatalogPublicKey;
+        if (!string.IsNullOrWhiteSpace(key) && IsHexKey(key))
+        {
+            return key.Trim().ToLowerInvariant();
+        }
+
+#if DEBUG
+        var development = Environment.GetEnvironmentVariable(CatalogLoader.CatalogPublicKeyVariable);
+        if (!string.IsNullOrWhiteSpace(development) && IsHexKey(development))
+        {
+            return development.Trim().ToLowerInvariant();
+        }
+#endif
+
+        return ProductInfo.CatalogPublicKey;
+    }
+
+    private static bool IsHexKey(string text)
+    {
+        return text.Trim().Length == 64 && text.Trim().All(Uri.IsHexDigit);
     }
 
     /// <summary>

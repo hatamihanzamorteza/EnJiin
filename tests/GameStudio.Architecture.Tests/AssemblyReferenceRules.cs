@@ -31,6 +31,7 @@ public sealed class AssemblyReferenceRules
         "GameStudio.Platform",
         "GameStudio.SharedKernel",
         "GameStudio.UI",
+        "GameStudio.CatalogBuilder",
         "GameStudio.CatalogSigner",
         "GameStudio.TemplateValidator",
     ];

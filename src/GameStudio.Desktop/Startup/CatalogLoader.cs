@@ -7,9 +7,12 @@ namespace GameStudio.Desktop.Startup;
 /// <summary>
 /// Loads the signed component catalog. The source URL comes from the
 /// machine policy or the <c>ENJIIN_COMPONENT_CATALOG_URL</c> environment
-/// variable; until the release infrastructure exists there is no default,
-/// so machines without a configured source resolve components only from
-/// the managed store, user paths and system discovery. An unverified or
+/// variable; both fall back to this repository's latest GitHub release
+/// asset, whose download URL redirects to the actual file (the HTTP
+/// transport follows redirects). While the repository is private the
+/// default URL answers 404/403, which means "feed unavailable": the
+/// loader returns no catalog and the run continues from the managed
+/// store, user paths and system discovery. An unverified or
 /// unreachable catalog is reported as absent, never as usable.
 /// </summary>
 internal static class CatalogLoader
@@ -18,8 +21,24 @@ internal static class CatalogLoader
     public const string CatalogUrlVariable = "ENJIIN_COMPONENT_CATALOG_URL";
 
     /// <summary>
+    /// A Debug-only environment variable overriding the catalog
+    /// verification public key, for local development and tests. Release
+    /// builds ignore it; only the machine policy can pin a different
+    /// trust root there.
+    /// </summary>
+    public const string CatalogPublicKeyVariable = "ENJIIN_CATALOG_PUBLIC_KEY";
+
+    /// <summary>
+    /// The default catalog location: the latest release of this
+    /// repository, where release.yml uploads component-catalog.json and
+    /// its .sig beside it.
+    /// </summary>
+    public const string DefaultCatalogUrl =
+        "https://github.com/hatamihanzamorteza/EnJiin/releases/latest/download/component-catalog.json";
+
+    /// <summary>
     /// Resolves the catalog URL: the machine policy outranks the
-    /// environment variable.
+    /// environment variable, which outranks the default.
     /// </summary>
     /// <param name="policy">The loaded machine policy.</param>
     /// <param name="environment">Reads environment variables; defaults to the process environment.</param>
@@ -32,6 +51,11 @@ internal static class CatalogLoader
         if (string.IsNullOrWhiteSpace(url))
         {
             url = environment(CatalogUrlVariable);
+        }
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            url = DefaultCatalogUrl;
         }
 
         return Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.ToString() : null;

@@ -24,11 +24,12 @@ GitHub later.
    FakeFeed, testing and air-gapped mirrors.
 
 2. **Channel naming per release and per client.** Stable releases
-   carry `assets.{os}.xml` feed files, beta releases
-   `assets.{os}-beta.xml`, nightly releases `assets.{os}-nightly.xml`
+   carry `releases.{os}.json` feed files (Velopack's release index,
+   verified against vpk 1.2.161 output), beta releases
+   `releases.{os}-beta.json`, nightly releases `releases.{os}-nightly.json`
    (`win`/`osx`/`linux`). The client requests its channel with
    `ExplicitChannel` = `{os}` + suffix; Velopack's GitHub source merges
-   the feeds of every release that carries the channel's file, so each
+   the feeds of every release that carries the channel's index file, so each
    channel only ever sees its own releases - verified against the
    Velopack source (`GitBase.GetReleaseFeed` skips releases without
    the channel's asset).

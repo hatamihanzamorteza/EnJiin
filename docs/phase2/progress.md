@@ -244,9 +244,68 @@ Linux, format gate clean. CI status: recorded below after the run.
   `scripts/make_icons.py`) ships in the publish output and is passed
   to vpk; the window loads it when present.
 
-Outstanding (D3-D5): CatalogBuilder tool and signed catalog assets,
-release.yml/nightly.yml with executed dry runs, FakeFeed and the e2e
-scenarios.
+Outstanding (D5): FakeFeed and the end-to-end scenarios.
+
+### D3 + D4 - catalog pipeline and release workflows
+
+Commit (this one). Local evidence before pushing: 503/503 green, format
+gate clean, and the whole Linux path executed locally end to end (see
+below). CI status: recorded after the run.
+
+- `tools/GameStudio.CatalogBuilder`: reads the checked-in
+  `catalog-sources.json`, downloads every artefact (cacheable), computes
+  SHA-256 and size, verifies the declared entry point exists inside the
+  archive (a layout change upstream fails the build), merges the detect
+  rules and health check verbatim from the shipped manifest, and writes
+  `component-catalog.json`, which is then validated with the
+  application's own parser. Fail-closed: an artefact without a URL or
+  entry point fails the build. **Executed locally with the real
+  downloads**: EDB PostgreSQL 17.12 plain archives (386,263,884 bytes
+  win-x64 / 449,231,368 bytes osx-x64, entry points
+  `pgsql/bin/postgres.exe` / `pgsql/bin/postgres`, PostgreSQL Licence -
+  all verified against the publisher by ranged requests and by parsing
+  the zips' central directories). No legitimate plain-archive Linux
+  PostgreSQL distribution exists today (EDB discontinued
+  linux-x64-binaries; alternatives are nested .tar.xz packages the
+  extractor does not support), so Linux relies on discovery and offline
+  import - stated plainly, not papered over.
+- The catalog source has a default URL now:
+  `https://github.com/hatamihanzamorteza/EnJiin/releases/latest/download/component-catalog.json`
+  (policy and `ENJIIN_COMPONENT_CATALOG_URL` still outrank it). While
+  the repository is private that URL 404s, which is the documented
+  "feed unavailable" state.
+- The catalog trust key can be pinned by machine policy
+  (`CatalogPublicKey` in policy.json - the e2e test seam) or, in Debug
+  builds only, by `ENJIIN_CATALOG_PUBLIC_KEY`. Release builds accept
+  only the embedded key or the policy's - never a user-level
+  environment variable.
+- `release.yml`: tag-triggered plus a workflow_dispatch dry run
+  (builds, packs, signs-if-possible, publishes nothing). Test gate on
+  all three OSes, per-RID publish on matching runners, vpk pack via the
+  same scripts a maintainer runs locally
+  (`scripts/release/pack-*.ps1/sh`), delta seeding from the previous
+  release, checksums.txt, CycloneDX SBOM (cyclonedx 6.3.2),
+  THIRD-PARTY-NOTICES, build-provenance attestation (public
+  repositories only; private skips with a log line, never fails), and
+  the GitHub release with every asset. Fail-closed gates on a real
+  release: the all-zero placeholder catalog public key and a missing
+  CATALOG_SIGNING_KEY secret (dry runs log notices instead).
+  `nightly.yml`: X.Y.Z-nightly.N on push to main, pre-releases on the
+  `{os}-nightly` channels, keeps the newest 7.
+- Empirical vpk facts discovered while running it locally (recorded so
+  nobody re-derives them): versions must be >= 0.0.1 (dry runs use
+  0.0.1-dryrun.N); the Linux pack needs squashfs-tools installed; icon
+  paths resolve from the repo root; the release index a feed source
+  looks for is `releases.{channel}.json` (not assets.xml - ADR 0009
+  corrected); the local tool manifest (`.config/dotnet-tools.json`, vpk
+  1.2.161 + CycloneDX 6.3.2) is invoked as `dotnet vpk` /
+  `dotnet dotnet-CycloneDX`.
+- **The full Linux package pipeline ran in this sandbox**:
+  `dotnet publish -r linux-x64 --self-contained` with
+  MinVerVersionOverride, then `vpk pack` produced `EnJiin.AppImage`
+  (55.8 MB), the full nupkg and the `releases.linux.json` feed. The
+  Windows/macOS pack jobs run the identical scripts on their runners in
+  the dry run.
 
 ## Phase E - first-run wizard, settings, documentation - PARTIALLY DONE
 

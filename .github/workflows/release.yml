@@ -1,0 +1,582 @@
+name: release
+
+# Builds, packs and publishes an EnJiin release.
+#
+# Tag push (vX.Y.Z): the real pipeline - test gate, per-RID publish and
+# vpk pack on matching runners, catalog build + signature, checksums,
+# SBOM, third-party notices, provenance (public repositories only) and
+# the GitHub Release with every asset. A tag containing a hyphen
+# (v0.2.0-beta.1) publishes as a pre-release on the beta channels.
+#
+# workflow_dispatch (dry run, default): everything above except
+# publishing - it builds and packs all packages, signs when secrets
+# exist, and uploads the artifacts for inspection. Fail-closed gates
+# (the placeholder catalog key, missing catalog signing key) log clear
+# notices in a dry run instead of failing, and only fail the real
+# publish.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run: build, pack and sign-if-possible, publish nothing'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  prepare:
+    name: compute version and flags
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.vars.outputs.version }}
+      channel-suffix: ${{ steps.vars.outputs.channel-suffix }}
+      is-prerelease: ${{ steps.vars.outputs.is-prerelease }}
+      dry-run: ${{ steps.vars.outputs.dry-run }}
+    steps:
+      - name: Compute version, channel and flags
+        id: vars
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            dry_run=false
+          else
+            version="0.0.1-dryrun.${GITHUB_RUN_NUMBER}"
+            dry_run=true
+          fi
+
+          if [[ "$version" == *-* ]]; then
+            is_prerelease=true
+            channel_suffix="-beta"
+          else
+            is_prerelease=false
+            channel_suffix=""
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel-suffix=$channel_suffix" >> "$GITHUB_OUTPUT"
+          echo "is-prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
+          echo "dry-run=$dry_run" >> "$GITHUB_OUTPUT"
+
+  test-gate:
+    name: test gate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore EnJiin.slnx
+
+      - name: Build (warnings as errors)
+        run: dotnet build EnJiin.slnx -c Release --no-restore
+
+      - name: Test
+        run: >
+          dotnet test EnJiin.slnx -c Release --no-build
+          --logger "console;verbosity=normal"
+
+  gates:
+    name: format and vulnerable-package gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore EnJiin.slnx
+
+      - name: Verify formatting
+        run: dotnet format EnJiin.slnx --verify-no-changes --no-restore
+
+      - name: Fail on vulnerable packages
+        run: |
+          set -euo pipefail
+          output=$(dotnet list EnJiin.slnx package --vulnerable --include-transitive)
+          echo "$output"
+          if echo "$output" | grep -qi 'has the following vulnerable packages'; then
+            echo "::error::Vulnerable packages detected - see log above."
+            exit 1
+          fi
+
+  pack-windows:
+    name: pack windows
+    runs-on: windows-latest
+    needs: [prepare, test-gate, gates]
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CHANNEL_SUFFIX: ${{ needs.prepare.outputs.channel-suffix }}
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore tools (vpk 1.2.161, CycloneDX)
+        run: dotnet tool restore
+
+      - name: Seed the release dir with the previous channel packages (deltas)
+        shell: pwsh
+        run: |
+          # Find the newest tag that is not the one being released.
+          $tags = git tag --sort=-creatordate | Select-Object -First 5
+          $previous = $null
+          foreach ($tag in $tags) {
+            if ("refs/tags/$tag" -ne "$env:GITHUB_REF") { $previous = $tag; break }
+          }
+          if (-not $previous) {
+            Write-Host "No previous tag found; this is the first release (full packages only, no deltas)."
+          } else {
+            Write-Host "Seeding from the previous release $previous"
+            gh release download $previous --pattern "*.nupkg" --pattern "releases.win*.json" --pattern "assets.win*.json" --pattern "RELEASES-*" --dir releases --clobber 2>$null
+            if (Test-Path releases) { Get-ChildItem releases | ForEach-Object { Write-Host "seeded $($_.Name)" } }
+          }
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Write the release notes file (feed and banner notes)
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/*') {
+            git tag -l --format='%(contents:body)' "${env:GITHUB_REF_NAME}" | Out-File -Encoding utf8 release-notes.md
+          } else {
+            "Dry run build of EnJiin (no release notes)." | Out-File -Encoding utf8 release-notes.md
+          }
+          if ((Get-Item release-notes.md).Length -eq 0) {
+            "EnJiin $env:VERSION." | Out-File -Encoding utf8 release-notes.md
+          }
+
+      - name: Publish win-x64 (framework-dependent, primary)
+        run: >
+          dotnet publish src/GameStudio.Desktop/GameStudio.Desktop.csproj
+          -c Release -r win-x64 --self-contained false
+          -p:MinVerVersionOverride=$env:VERSION
+          -o publish/win-x64
+
+      - name: Publish win-x64 (self-contained variant)
+        run: >
+          dotnet publish src/GameStudio.Desktop/GameStudio.Desktop.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:MinVerVersionOverride=$env:VERSION
+          -o publish/win-x64-sc
+
+      - name: Publish win-arm64 (self-contained, experimental)
+        run: >
+          dotnet publish src/GameStudio.Desktop/GameStudio.Desktop.csproj
+          -c Release -r win-arm64 --self-contained true
+          -p:MinVerVersionOverride=$env:VERSION
+          -o publish/win-arm64
+
+      - name: Pack win (framework-dependent with .NET 10 prerequisite, Setup + MSI)
+        shell: pwsh
+        run: >
+          powershell -File scripts/release/pack-windows.ps1
+          -Version $env:VERSION
+          -Channel "win$env:CHANNEL_SUFFIX"
+          -PackDir publish/win-x64
+          -OutputDir releases
+          -Framework "net10.0-x64-runtime"
+          -Msi
+          -ReleaseNotes release-notes.md
+          -SignArgs "${{ secrets.VPK_SIGN_ARGS }}"
+
+      - name: Pack win-sc (self-contained variant, never combined with --framework)
+        shell: pwsh
+        run: >
+          powershell -File scripts/release/pack-windows.ps1
+          -Version $env:VERSION
+          -Channel "win-sc$env:CHANNEL_SUFFIX"
+          -PackDir publish/win-x64-sc
+          -OutputDir releases
+          -ReleaseNotes release-notes.md
+          -SignArgs "${{ secrets.VPK_SIGN_ARGS }}"
+
+      - name: Pack win-arm64 (experimental)
+        shell: pwsh
+        run: >
+          powershell -File scripts/release/pack-windows.ps1
+          -Version $env:VERSION
+          -Channel "win-arm64$env:CHANNEL_SUFFIX"
+          -PackDir publish/win-arm64
+          -OutputDir releases
+          -ReleaseNotes release-notes.md
+          -SignArgs "${{ secrets.VPK_SIGN_ARGS }}"
+
+      - name: Verify templates and assets landed in the publish output
+        shell: pwsh
+        run: |
+          foreach ($dir in @('publish/win-x64', 'publish/win-x64-sc', 'publish/win-arm64')) {
+            foreach ($required in @(
+              "$dir/templates/packs/base.json",
+              "$dir/templates/markdown/project_readme.md",
+              "$dir/assets/enjiin-icon.png")) {
+              if (-not (Test-Path $required)) {
+                Write-Error "Missing from the package: $required"
+              }
+            }
+          }
+          Write-Host "Templates and assets are present in every package (the requirements manifest is an embedded resource)."
+
+      - name: Upload packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: releases/*
+          if-no-files-found: error
+
+  pack-linux:
+    name: pack linux
+    runs-on: ubuntu-latest
+    needs: [prepare, test-gate, gates]
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CHANNEL_SUFFIX: ${{ needs.prepare.outputs.channel-suffix }}
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore tools (vpk 1.2.161)
+        run: dotnet tool restore
+
+      - name: Install squashfs-tools (AppImage requirement)
+        run: sudo apt-get update -qq && sudo apt-get install -y squashfs-tools
+
+      - name: Seed the release dir with the previous channel packages (deltas)
+        run: |
+          tags=$(git tag --sort=-creatordate | head -5)
+          previous=""
+          for tag in $tags; do
+            if [ "refs/tags/$tag" != "$GITHUB_REF" ]; then previous="$tag"; break; fi
+          done
+          if [ -z "$previous" ]; then
+            echo "No previous tag; this is the first release (full packages only, no deltas)."
+          else
+            echo "Seeding from the previous release $previous"
+            gh release download "$previous" --pattern "*.nupkg" --pattern "releases.linux*.json" --pattern "assets.linux*.json" --pattern "RELEASES-*" --dir releases --clobber 2>/dev/null || \
+              echo "No previous linux packages found; packing full packages only."
+            ls -la releases 2>/dev/null || true
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Write the release notes file (feed and banner notes)
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > release-notes.md || true
+          else
+            echo "Dry run build of EnJiin (no release notes)." > release-notes.md
+          fi
+          [ -s release-notes.md ] || echo "EnJiin $VERSION." > release-notes.md
+
+      - name: Publish linux-x64 (self-contained)
+        run: >
+          dotnet publish src/GameStudio.Desktop/GameStudio.Desktop.csproj
+          -c Release -r linux-x64 --self-contained true
+          -p:MinVerVersionOverride=$VERSION
+          -o publish/linux-x64
+
+      - name: Pack linux
+        run: |
+          chmod +x scripts/release/pack-linux.sh
+          scripts/release/pack-linux.sh "$VERSION" "linux$CHANNEL_SUFFIX" publish/linux-x64 releases assets/enjiin-icon.png release-notes.md
+
+      - name: Verify templates and assets landed in the publish output
+        run: |
+          set -euo pipefail
+          for required in \
+            publish/linux-x64/templates/packs/base.json \
+            publish/linux-x64/templates/markdown/project_readme.md \
+            publish/linux-x64/assets/enjiin-icon.png; do
+            [ -f "$required" ] || { echo "::error::Missing from the package: $required"; exit 1; }
+          done
+          echo "Templates and assets are present."
+
+      - name: Upload packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: releases/*
+          if-no-files-found: error
+
+  pack-macos:
+    name: pack macos (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            rid: osx-arm64
+            channel: osx-arm64
+            runner: macos-latest
+          - arch: x64
+            rid: osx-x64
+            channel: osx
+            runner: macos-26-intel
+    needs: [prepare, test-gate, gates]
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CHANNEL_SUFFIX: ${{ needs.prepare.outputs.channel-suffix }}
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore tools (vpk 1.2.161)
+        run: dotnet tool restore
+
+      - name: Publish ${{ matrix.rid }} (self-contained)
+        run: >
+          dotnet publish src/GameStudio.Desktop/GameStudio.Desktop.csproj
+          -c Release -r ${{ matrix.rid }} --self-contained true
+          -p:MinVerVersionOverride=$VERSION
+          -o publish/${{ matrix.rid }}
+
+      - name: Pack ${{ matrix.channel }} (experimental)
+        run: |
+          chmod +x scripts/release/pack-macos.sh
+          scripts/release/pack-macos.sh "$VERSION" "${{ matrix.channel }}$CHANNEL_SUFFIX" "publish/${{ matrix.rid }}" "releases" "" "release-notes.md"
+
+      - name: Verify templates and assets landed in the publish output
+        run: |
+          set -euo pipefail
+          for required in \
+            "publish/${{ matrix.rid }}/templates/packs/base.json" \
+            "publish/${{ matrix.rid }}/templates/markdown/project_readme.md" \
+            "publish/${{ matrix.rid }}/assets/enjiin-icon.png"; do
+            [ -f "$required" ] || { echo "::error::Missing from the package: $required"; exit 1; }
+          done
+          echo "Templates and assets are present."
+
+      - name: Upload packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: releases/*
+          if-no-files-found: error
+
+  catalog:
+    name: build and sign the component catalog
+    runs-on: ubuntu-latest
+    needs: [prepare, test-gate, gates]
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      DRY_RUN: ${{ needs.prepare.outputs.dry-run }}
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Build the catalog (download, hash, verify entry points)
+        run: >
+          dotnet run --project tools/GameStudio.CatalogBuilder --
+          --sources tools/GameStudio.CatalogBuilder/catalog-sources.json
+          --manifest src/GameStudio.Desktop/components.manifest.json
+          --output catalog/component-catalog.json
+          --cache .catalog-cache
+
+      - name: Sign the catalog (release) / sign if possible (dry run)
+        run: |
+          set -euo pipefail
+          if [ -z "${{ secrets.CATALOG_SIGNING_KEY }}" ]; then
+            if [ "$DRY_RUN" == "true" ]; then
+              echo "::notice::Dry run: no CATALOG_SIGNING_KEY secret configured; the catalog is built but unsigned."
+              exit 0
+            fi
+            echo "::error::A release requires the CATALOG_SIGNING_KEY repository secret. See docs/release-runbook.md."
+            exit 1
+          fi
+          printf '%s' "${{ secrets.CATALOG_SIGNING_KEY }}" > signing-key.txt
+          dotnet run --project tools/GameStudio.CatalogSigner -- \
+            sign catalog/component-catalog.json catalog/component-catalog.json.sig --key signing-key.txt
+          rm -f signing-key.txt
+
+      - name: Fail on unverified catalog entries
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, sys
+          catalog = json.load(open('catalog/component-catalog.json'))
+          problems = []
+          for component in catalog['components']:
+              for version in component['versions']:
+                  for artefact in version['artefacts']:
+                      for field in ('url', 'sha256', 'size', 'entryPoint', 'runtimeId', 'archiveType'):
+                          if not artefact.get(field):
+                              problems.append(f"{component['id']} {artefact.get('runtimeId')}: missing {field}")
+                      if len(artefact.get('sha256', '')) != 64:
+                          problems.append(f"{component['id']} {artefact.get('runtimeId')}: sha256 is not 64 hex chars")
+          if problems:
+              print('::error::' + '; '.join(problems))
+              sys.exit(1)
+          print(f"Catalog verified: {sum(len(v['artefacts']) for c in catalog['components'] for v in c['versions'])} artefact(s).")
+          PY
+
+      - name: Upload catalog
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-catalog
+          path: catalog/*
+          if-no-files-found: error
+
+  publish:
+    name: checksums, SBOM, notices, provenance, GitHub release
+    runs-on: ubuntu-latest
+    needs: [prepare, pack-windows, pack-linux, pack-macos, catalog]
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      DRY_RUN: ${{ needs.prepare.outputs.dry-run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore tools (CycloneDX)
+        run: dotnet tool restore
+
+      - name: Download all packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd release
+          find . -maxdepth 1 -type f ! -name checksums.txt -print0 | xargs -0 sha256sum > checksums.txt
+          cat checksums.txt
+
+      - name: CycloneDX SBOM
+        run: |
+          set -euo pipefail
+          dotnet restore src/GameStudio.Desktop/GameStudio.Desktop.csproj
+          dotnet dotnet-CycloneDX src/GameStudio.Desktop/GameStudio.Desktop.csproj \
+            -rs -ed -ns -F Json -o release -fn sbom.json
+          echo "SBOM written: $(wc -c < release/sbom.json) bytes"
+
+      - name: Third-party notices
+        run: |
+          set -euo pipefail
+          bash scripts/release/third-party-notices.sh release/THIRD-PARTY-NOTICES.txt
+          head -30 release/THIRD-PARTY-NOTICES.txt
+
+      - name: Gate on the placeholder catalog public key
+        run: |
+          set -euo pipefail
+          if grep -q "0000000000000000000000000000000000000000000000000000000000000000" src/GameStudio.Desktop/ProductInfo.cs; then
+            if [ "$DRY_RUN" == "true" ]; then
+              echo "::notice::Dry run: ProductInfo.CatalogPublicKey is still the all-zero placeholder; a real release would fail here until the owner embeds the real key (docs/release-runbook.md)."
+            else
+              echo "::error::ProductInfo.CatalogPublicKey is the all-zero placeholder. Generate the key pair with tools/GameStudio.CatalogSigner and embed the public key before releasing."
+              exit 1
+            fi
+          else
+            echo "The embedded catalog public key is set."
+          fi
+
+      - name: Build provenance (public repositories only)
+        # Provenance attestation requires a public repository; private
+        # repositories skip this step with a clear log line, never fail.
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        continue-on-error: true
+        with:
+          subject-path: release/*
+          show-summary: true
+
+      - name: Skip provenance on a private repository (log line only)
+        if: ${{ github.event.repository.private }}
+        run: echo "::notice::Build provenance attestation is unavailable for private repositories; skipped (never fails the release)."
+
+      - name: Publish the GitHub release
+        if: ${{ needs.prepare.outputs.dry-run != 'true' }}
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: EnJiin ${{ env.VERSION }}
+          prerelease: ${{ needs.prepare.outputs.is-prerelease == 'true' }}
+          draft: false
+          generate_release_notes: true
+          files: release/*
+          body: |
+            EnJiin ${{ env.VERSION }}
+
+            - Windows x64 (primary): `EnJiin-win-Setup.exe` (per-user, installs the .NET 10 runtime only if missing) and the machine-wide MSI.
+            - Windows x64 self-contained variant: `EnJiin-win-sc-Setup.exe` (zero prerequisites, for locked-down machines).
+            - Windows arm64, macOS and Linux packages are **experimental** until verified on real hardware.
+            - `component-catalog.json` and `.sig` drive component provisioning on first run.
+            - See `checksums.txt`, `sbom.json` and `THIRD-PARTY-NOTICES.txt`.
+
+      - name: Dry run summary
+        if: ${{ needs.prepare.outputs.dry-run == 'true' }}
+        run: |
+          echo "::notice::Dry run complete - nothing was published. Artifacts are attached to this workflow run:"
+          ls -la release | head -40

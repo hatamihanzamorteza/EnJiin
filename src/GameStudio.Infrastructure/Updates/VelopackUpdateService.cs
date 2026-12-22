@@ -21,8 +21,9 @@ namespace GameStudio.Infrastructure.Updates;
 ///   <see cref="SimpleFileSource"/> (FakeFeed and tests).
 ///
 /// The channel names line up with the release pipeline: stable releases
-/// carry <c>assets.{os}.xml</c>, beta releases <c>assets.{os}-beta.xml</c>,
-/// nightly releases <c>assets.{os}-nightly.xml</c>; Velopack merges the
+/// carry <c>releases.{os}.json</c> (Velopack's release index), beta
+/// releases <c>releases.{os}-beta.json</c>, nightly releases
+/// <c>releases.{os}-nightly.json</c>; Velopack merges the
 /// feeds of every release that has the channel's file, so each channel
 /// only ever sees its own releases.
 /// </summary>
@@ -58,15 +59,40 @@ public sealed class VelopackUpdateService : IUpdateService
     private UpdateManager? Manager => _manager.Value;
 
     /// <summary>
-    /// The OS key of the Velopack channel naming scheme.
+    /// The base channel of this build, encoding OS, architecture and
+    /// variant, matching what release.yml packs: <c>win</c> (x64
+    /// framework-dependent, the primary), <c>win-sc</c> (x64
+    /// self-contained), <c>win-arm64</c> (self-contained, experimental),
+    /// <c>linux</c> (x64 self-contained), <c>osx</c> (x64) and
+    /// <c>osx-arm64</c> (both self-contained). A build only ever updates
+    /// within its own variant - a self-contained install never feeds from
+    /// the framework-dependent channel (ADR 0008).
     /// </summary>
-    internal static string OsChannel => OperatingSystem.IsWindows()
-        ? "win"
-        : OperatingSystem.IsMacOS() ? "osx" : "linux";
+    internal static string BaseChannel()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if (System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier == "win-arm64")
+            {
+                return "win-arm64";
+            }
+
+            return IsSelfContained() ? "win-sc" : "win";
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            return System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier == "osx-arm64"
+                ? "osx-arm64"
+                : "osx";
+        }
+
+        return "linux";
+    }
 
     /// <summary>
-    /// The channel name a client checks for a Stable/Beta/Nightly
-    /// selection.
+    /// The variant a client checks for a Stable/Beta/Nightly selection:
+    /// the base channel plus the release-channel suffix.
     /// </summary>
     internal static string ChannelName(string channel)
     {
@@ -76,7 +102,19 @@ public sealed class VelopackUpdateService : IUpdateService
             "nightly" => "-nightly",
             _ => string.Empty,
         };
-        return OsChannel + suffix;
+        return BaseChannel() + suffix;
+    }
+
+    /// <summary>
+    /// A self-contained build ships the CLR next to the executable; a
+    /// framework-dependent one does not.
+    /// </summary>
+    private static bool IsSelfContained()
+    {
+        var clr = OperatingSystem.IsWindows()
+            ? "coreclr.dll"
+            : OperatingSystem.IsMacOS() ? "libcoreclr.dylib" : "libcoreclr.so";
+        return File.Exists(Path.Combine(AppContext.BaseDirectory, clr));
     }
 
     /// <inheritdoc />
@@ -215,7 +253,9 @@ public sealed class VelopackUpdateService : IUpdateService
         else
         {
             var name = ChannelName(channel);
-            var prerelease = name != OsChannel;
+            // Anything other than the stable variant channel reads
+            // GitHub prereleases.
+            var prerelease = name != BaseChannel();
             source = new GithubSource(DefaultFeedRepository, accessToken: null, prerelease);
         }
 

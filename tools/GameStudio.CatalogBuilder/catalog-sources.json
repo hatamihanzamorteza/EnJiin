@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "notes": "The sources the component catalog is built from. Every URL below was verified to exist (HTTP 200/206 against the publisher) and the archive layout was inspected: EDB archives extract to pgsql/bin, with the executable named postgres.exe on Windows and postgres on macOS. The Linux entry is deliberately absent: no legitimate plain-archive Linux PostgreSQL distribution could be verified (EDB discontinued linux-x64-binaries; other redistributable archives are nested .tar.xz packages the extractor does not support). Linux users get component reuse through system discovery and offline import. Add a linux-x64 artefact here only with a verified plain-archive URL.",
+  "sources": [
+    {
+      "id": "postgresql",
+      "kind": "service",
+      "version": "17.12.0",
+      "licence": "PostgreSQL Licence (BSD-style; see https://www.postgresql.org/about/licence/)",
+      "archiveType": "zip",
+      "artefacts": [
+        {
+          "runtimeId": "win-x64",
+          "url": "https://get.enterprisedb.com/postgresql/postgresql-17.12-1-windows-x64-binaries.zip",
+          "entryPoint": "pgsql/bin/postgres.exe"
+        },
+        {
+          "runtimeId": "osx-x64",
+          "url": "https://get.enterprisedb.com/postgresql/postgresql-17.12-1-osx-binaries.zip",
+          "entryPoint": "pgsql/bin/postgres"
+        }
+      ]
+    }
+  ]
+}
