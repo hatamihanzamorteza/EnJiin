@@ -209,9 +209,11 @@ contract is ADR 0006.
 
 ### D1 + D2 - Velopack integration and the update service
 
-Commit (this one). ADRs 0007 (Velopack), 0008 (runtime strategy), 0009
-(feed and channels). Local evidence before pushing: 503/503 green on
-Linux, format gate clean. CI status: recorded below after the run.
+Commit `c71aac0`. **Verified: CI green on all three OSes** -
+https://github.com/hatamihanzamorteza/EnJiin/actions/runs/50998192374
+ADRs 0007 (Velopack), 0008 (runtime strategy), 0009 (feed and
+channels). Local evidence before pushing: 503/503 green on Linux,
+format gate clean.
 
 - `VelopackApp.Build().SetArgs(args).Run()` is the first statement of
   `Program.Main`; vpk and the Velopack package are pinned to the same
@@ -248,9 +250,12 @@ Outstanding (D5): FakeFeed and the end-to-end scenarios.
 
 ### D3 + D4 - catalog pipeline and release workflows
 
-Commit (this one). Local evidence before pushing: 503/503 green, format
-gate clean, and the whole Linux path executed locally end to end (see
-below). CI status: recorded after the run.
+Commit `760e9c6`, plus trigger fixes on `211cdec` and `e09ff75`.
+**Verified: CI green on all three OSes for `e09ff75`** -
+https://github.com/hatamihanzamorteza/EnJiin/actions/runs/51003819837
+(760e9c6: 51002292518; 211cdec: 51002463114; both green). Local
+evidence before pushing: 503/503 green, format gate clean, and the
+whole Linux path executed locally end to end (see below).
 
 - `tools/GameStudio.CatalogBuilder`: reads the checked-in
   `catalog-sources.json`, downloads every artefact (cacheable), computes
@@ -307,12 +312,44 @@ below). CI status: recorded after the run.
   Windows/macOS pack jobs run the identical scripts on their runners in
   the dry run.
 
+### Dry runs executed (the workflows have actually run - see the URLs)
+
+- **Release dry run, fully green on the final tip `4f5da4d`** (test
+  gate on all three OSes, all five pack jobs - Windows FDD+MSI, Windows
+  SC, Windows arm64, Linux, macOS arm64 and macOS x64 - the catalog
+  build with the real 800 MB downloads, checksums/SBOM/notices, dry-run
+  publish): https://github.com/hatamihanzamorteza/EnJiin/actions/runs/51008563739
+  (an earlier fully-green run: 51005597414).
+- **Nightly dry run, fully green on the final tip `4f5da4d`** (all
+  three pack jobs plus the dry-run publish job):
+  https://github.com/hatamihanzamorteza/EnJiin/actions/runs/51008567796
+  (an earlier fully-green run: 51005601372).
+- **CI green on the final tip `4f5da4d`**, including the checksummed
+  gitleaks scan:
+  https://github.com/hatamihanzamorteza/EnJiin/actions/runs/51008545290
+- The ephemeral dry-run tags (`v0.1.0-dryrun.4`, `dryrun-nightly`) were
+  deleted after the runs completed; they mark no released version.
+- Two earlier dry runs failed and were fixed - the failures and fixes
+  are recorded above and in the commits (`211cdec`, `e09ff75`):
+  bash 3.2 empty-array handling on macOS, the catalog output directory,
+  the icon path, the pwsh exit-code propagation, the macOS runner
+  labels (verified `macos-latest` arm64 and `macos-26-intel` x64).
+
 ## Phase E - CLI, documentation, go-public readiness
 
 ### E3 + E5 + E4 - CLI, secret scanning, documentation
 
-Commit (this one). Local evidence before pushing: 513/513 green
-(503 + 10 new CLI/verifier tests), format gate clean.
+Commits `f70b9a5` (CLI + verifier), `251492b` (documentation),
+`4f5da4d` (gitleaks pinned as a checksum-verified binary and the
+PATH-mutating tests serialized after a macOS race). **Verified: CI
+green on all three OSes for `f70b9a5`** -
+https://github.com/hatamihanzamorteza/EnJiin/actions/runs/51004728638
+(`251492b` and `e9d71cc` failed CI for the reasons fixed in
+`4f5da4d`: the gitleaks pin first came from the wrong repository, then
+the action needed API rights the least-privilege workflow should not
+grant - the workflow now downloads the gitleaks binary with a
+verified SHA-256 instead). Local evidence before pushing: 513/513
+green (503 + 10 new tests), format gate clean.
 
 - **E3 CLI**: the same executable answers `components
   list|verify|install|import|gc` and `diagnose` headlessly, built on
