@@ -85,9 +85,13 @@ that no longer existed once the process exited.
 
 Commit (this one). Closes the review findings of section 1 of the
 brief. Local evidence: 446/446 green on Linux, 0 errors, format clean.
-CI verification pending the run for this commit (the run URLs land in
-the next revision of this file once green; if red, the next entry
-records what failed).
+**Verified: CI green on windows-latest, ubuntu-latest and macos-latest
+for commit `df0b4ca` - 446/446 tests on every OS, 0 failures, format
+and vulnerable-package gates green, CodeQL skipped as designed for a
+private repository.**
+Run: https://github.com/hatamihanzamorteza/EnJiin/actions/runs/50986242231
+(jobs: build-test windows 157405793512, ubuntu 157405793537, macos
+157405793631, gates 157405792896; per-job logs confirm the totals).
 
 1. **Cross-OS test failures fixed at the root, not skipped:**
    - Resolver tests built catalogs with a `linux`-only detect rule key
