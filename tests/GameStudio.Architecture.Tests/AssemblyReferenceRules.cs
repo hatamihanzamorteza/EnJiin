@@ -88,6 +88,37 @@ public sealed class AssemblyReferenceRules
     }
 
     [Fact]
+    public void Only_the_velopack_adapters_reference_velopack()
+    {
+        // The update subsystem is a port (IUpdateService) in Application;
+        // Velopack's types may only appear in the Infrastructure adapter
+        // and in the Desktop entry point (VelopackApp hook). Everything
+        // else - especially UI, which renders the banner - stays free of
+        // it, so the update framework can be replaced behind the port.
+        string[] offenders = NonVelopackAssemblies
+            .Where(name => Load(name).GetReferencedAssemblies()
+                .Any(reference => reference.Name == "Velopack"))
+            .ToArray();
+
+        Assert.True(offenders.Length == 0,
+            $"{string.Join(", ", offenders)} reference(s) Velopack. " +
+            "Velopack belongs only in the Infrastructure adapter and the " +
+            "Desktop entry point; everything else uses IUpdateService.");
+    }
+
+    private static readonly string[] NonVelopackAssemblies =
+    [
+        "GameStudio.Application",
+        "GameStudio.Components",
+        "GameStudio.Contracts",
+        "GameStudio.Domain",
+        "GameStudio.Persistence",
+        "GameStudio.Platform",
+        "GameStudio.SharedKernel",
+        "GameStudio.UI",
+    ];
+
+    [Fact]
     public void Platform_references_only_the_base_class_library()
     {
         // GameStudio.Platform is the trustworthy bottom layer of the

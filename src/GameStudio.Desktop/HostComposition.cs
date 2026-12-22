@@ -81,6 +81,27 @@ internal static class HostComposition
             var stateRoot = context.Storage.StateRoot;
             builder.Services.AddSingleton<ISettingsService>(_ => new JsonSettingsService(stateRoot));
             builder.Services.AddSecretStore(stateRoot);
+
+            // The update subsystem: the Velopack adapter (Infrastructure),
+            // the persisted check/health state, and the policy coordinator
+            // (Application, no Velopack types). The channel comes from the
+            // machine policy or the user's settings, resolved once here.
+            var policy = GameStudio.Platform.Policy.MachinePolicy.Load();
+            var settings = context.Settings;
+            var channel = UpdateWatcher.EffectiveChannel(
+                policy.UpdateChannel,
+                settings?.UpdateChannel ?? GameStudio.UI.Services.AppSettings.DefaultUpdateChannel);
+            builder.Services.AddSingleton<GameStudio.Application.IUpdateStateStore>(_ =>
+                new GameStudio.Infrastructure.Updates.UpdateStateStore(stateRoot));
+            builder.Services.AddSingleton<GameStudio.Application.IUpdateService>(sp =>
+                new GameStudio.Infrastructure.Updates.VelopackUpdateService(
+                    channel,
+                    policy.UpdateFeedUrl,
+                    policy.Offline == true,
+                    sp.GetService<ILogger<GameStudio.Infrastructure.Updates.VelopackUpdateService>>()));
+            builder.Services.AddSingleton(sp => new GameStudio.Application.UpdateCoordinator(
+                sp.GetRequiredService<GameStudio.Application.IUpdateService>(),
+                sp.GetRequiredService<GameStudio.Application.IUpdateStateStore>()));
         }
 
         if (context.FileLog is not null)

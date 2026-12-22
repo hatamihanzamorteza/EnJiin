@@ -32,6 +32,7 @@ public class App : Avalonia.Application
     private StartupFailureWindow? _failureWindow;
     private ActivationSignalPoller? _activationPoller;
     private MainWindow? _mainWindow;
+    private UpdateWatcher? _updateWatcher;
 
     /// <inheritdoc />
     public override void Initialize()
@@ -109,6 +110,7 @@ public class App : Avalonia.Application
             DataContext = services.GetRequiredService<MainWindowViewModel>(),
         };
 
+        ApplyWindowIcon(mainWindow);
         services.GetRequiredService<IDialogService>().SetOwnerResolver(() => mainWindow);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -125,6 +127,114 @@ public class App : Avalonia.Application
         _activationPoller = ActivationSignalPoller.Start(
             _singleInstanceStep?.LockDirectory,
             BringMainWindowToFront);
+
+        StartUpdateWatcher(context, mainWindow);
+        StartHealthMarker();
+    }
+
+    /// <summary>
+    /// Sets the window icon from the placeholder art shipped next to the
+    /// executable, when it exists; a missing icon never fails startup.
+    /// </summary>
+    private static void ApplyWindowIcon(MainWindow mainWindow)
+    {
+        try
+        {
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "assets", "enjiin-icon-256.png");
+            if (File.Exists(iconPath))
+            {
+                using var stream = File.OpenRead(iconPath);
+                mainWindow.Icon = new Avalonia.Controls.WindowIcon(
+                    new Avalonia.Media.Imaging.Bitmap(stream));
+            }
+        }
+        catch (Exception)
+        {
+            // The icon is cosmetic; never let it break startup.
+        }
+    }
+
+    /// <summary>
+    /// Starts the background update checks: the coordinator owns the
+    /// policy (machine policy wins, then the user's settings), and a
+    /// found update shows the "Restart to update" banner. Developer runs
+    /// are inside the coordinator's guard: an uninstalled app never
+    /// checks the feed.
+    /// </summary>
+    private void StartUpdateWatcher(StartupContext context, MainWindow mainWindow)
+    {
+        if (context.Storage is null)
+        {
+            return;
+        }
+
+        var services = _host!.Services;
+        var coordinator = services.GetService<GameStudio.Application.UpdateCoordinator>();
+        var updateService = services.GetService<GameStudio.Application.IUpdateService>();
+        if (coordinator is null || updateService is null)
+        {
+            return;
+        }
+
+        var policy = GameStudio.Platform.Policy.MachinePolicy.Load();
+        var settings = context.Settings;
+
+        _updateWatcher = new UpdateWatcher(
+            coordinator,
+            policyMode: () => GameStudio.Platform.Policy.MachinePolicy.Load().UpdateMode,
+            userMode: () => settings?.UpdateMode,
+            policyChannel: () => policy.UpdateChannel,
+            userChannel: () => settings?.UpdateChannel,
+            updateFound: availability =>
+            {
+                if (mainWindow.DataContext is MainWindowViewModel viewModel)
+                {
+                    viewModel.UpdateBanner.ShowFor(availability);
+                }
+            },
+            logger: services.GetService<Microsoft.Extensions.Logging.ILogger<UpdateWatcher>>());
+
+        context.Log("INFO", $"Update checks enabled (installed run: {updateService.IsInstalled}).");
+    }
+
+    /// <summary>
+    /// Records this launch in the update state and marks the version
+    /// healthy once the window has been up for a minute: a version that
+    /// never reaches the healthy mark while a newer one launches means
+    /// the previous version crashed (ADR 0008 - detected, not rolled
+    /// back automatically).
+    /// </summary>
+    private void StartHealthMarker()
+    {
+        var services = _host?.Services;
+        var updateService = services?.GetService<GameStudio.Application.IUpdateService>();
+        var stateStore = services?.GetService<GameStudio.Application.IUpdateStateStore>();
+        if (updateService?.IsInstalled is not true || stateStore is null)
+        {
+            return;
+        }
+
+        var version = updateService.CurrentVersion ?? ProductInfo.Version;
+        var tracker = new GameStudio.Infrastructure.Updates.UpdateHealthTracker(stateStore);
+        var unhealthy = tracker.BeginLaunch(version);
+        if (unhealthy is not null)
+        {
+            _startupContext?.Log(
+                "WARN",
+                $"Version {unhealthy} appears to have exited before becoming healthy. " +
+                "If this repeats, download the previous installer from the releases page.");
+        }
+
+        var timer = new Avalonia.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMinutes(1),
+        };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            tracker.MarkHealthy(version);
+        };
+        timer.Start();
     }
 
     /// <summary>
@@ -264,6 +374,7 @@ public class App : Avalonia.Application
         finally
         {
             _host?.Dispose();
+            _updateWatcher?.Dispose();
             _activationPoller?.Dispose();
             _fileLoggingStep?.Log?.Dispose();
             _singleInstanceStep?.Guard?.Dispose();

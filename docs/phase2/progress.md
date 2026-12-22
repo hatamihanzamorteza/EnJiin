@@ -150,10 +150,14 @@ Run: https://github.com/hatamihanzamorteza/EnJiin/actions/runs/50986242231
 
 ## Phase F - review findings on tip 70a71fb
 
-Commit (this one). Local evidence before pushing: 476/476 green on
-Linux, 0 warnings, format gate clean. F1-F4 below; the location
-contract is ADR 0006. **CI status for this commit: recorded in the
-entry below after the run completed.**
+Commit `298acff`. **Verified: CI green on windows-latest, ubuntu-latest
+and macos-latest for commit `298acff` - 476/476 tests on every OS, 0
+failures, format and vulnerable-package gates green, CodeQL skipped as
+designed for a private repository.**
+Run: https://github.com/hatamihanzamorteza/EnJiin/actions/runs/50994249148
+Local evidence before pushing: 476/476 green on Linux, 0 warnings,
+format gate clean (446 before, +30 new). F1-F4 below; the location
+contract is ADR 0006.
 
 1. **F1, the double-bin bug and one location contract.** A resolved
    component now carries an explicit `Root` (install root) and
@@ -201,29 +205,48 @@ entry below after the run completed.**
 5. The manifest stays at schema 2: the candidate expansion is additive
    and plain paths still expand to themselves.
 
-## Phase D - installer, updater, release pipelines - NOT STARTED
+## Phase D - installer, updater, release pipelines
 
-Outstanding work, in order:
+### D1 + D2 - Velopack integration and the update service
 
-1. Velopack integration: `VelopackApp.Build().Run()` as the first
-   statement of `Main`, `IUpdateService` port (check after UI is
-   visible, periodic + manual, policy modes automatic/prompt/manual/
-   disabled, update-on-exit or restart banner), no update logic in
-   dev runs. Pin the vpk tool and the Velopack package to matching
-   versions and verify flags against current docs before writing the
-   workflow.
-2. `release.yml`: tag-triggered, per-RID publish, vpk pack (Windows
-   Setup + msi, macOS pkg, Linux package), signing when secrets
-   exist, checksums, CycloneDX SBOM, provenance attestation; fail on
-   the placeholder catalog public key and on unverified catalog
-   entries.
-3. `nightly.yml` with retention cleanup.
-4. `tools/GameStudio.CatalogBuilder` (sources file, downloads,
-   hashes, merges with the manifest, writes the catalog) and the
-   signed catalog upload.
-5. `tools/FakeFeed` and the end-to-end scenarios against it
-   (install, first run, update check, update apply, rollback, offline,
-   broken feed).
+Commit (this one). ADRs 0007 (Velopack), 0008 (runtime strategy), 0009
+(feed and channels). Local evidence before pushing: 503/503 green on
+Linux, format gate clean. CI status: recorded below after the run.
+
+- `VelopackApp.Build().SetArgs(args).Run()` is the first statement of
+  `Program.Main`; vpk and the Velopack package are pinned to the same
+  version, 1.2.161. Every vpk flag and API used was verified against
+  the pinned version (vpk `--help` on Linux, reflection over the
+  Velopack assembly, and the Velopack source tree): `--framework`
+  takes `net{major.minor}-{arch}-{runtime|desktop|...}` - EnJiin uses
+  `net10.0-x64-runtime` because Avalonia needs the plain runtime.
+- The Application layer gained the `IUpdateService` port,
+  `UpdateAvailability`, `UpdateMode` and the `UpdateCoordinator`
+  (policy precedence, 4-hour interval, quiet backoff doubling to 24h,
+  minimum-supported-version floor, per-mode actions). All tested with
+  fakes (27 new tests); no Velopack types anywhere above
+  Infrastructure, enforced by a new architecture test.
+- The Infrastructure adapter `VelopackUpdateService` selects the feed:
+  the machine policy override (URL or local directory) or GitHub
+  Releases of this repository, unauthenticated, channels
+  `{os}`/`{os}-beta`/`{os}-nightly` (ADR 0009). A 404/403 while the
+  repository is private is a quiet failure with no credential prompt.
+- `UpdateStateStore` persists last-check and launch health atomically;
+  `UpdateHealthTracker` detects a version that exited before becoming
+  healthy (ADR 0008/0009: detected and logged, not auto-rolled-back -
+  previous installers stay downloadable).
+- The shell shows a "Restart to update" banner (version, notes,
+  download progress, Later) driven by `UpdateBannerViewModel`; the
+  Desktop `UpdateWatcher` starts checks 20 seconds after the UI is
+  visible and every 15 minutes after, marshalling to the UI thread.
+  AppSettings gained `UpdateMode` (machine policy still outranks it).
+- Placeholder icon set (png/ico/icns, clearly flagged; regenerate with
+  `scripts/make_icons.py`) ships in the publish output and is passed
+  to vpk; the window loads it when present.
+
+Outstanding (D3-D5): CatalogBuilder tool and signed catalog assets,
+release.yml/nightly.yml with executed dry runs, FakeFeed and the e2e
+scenarios.
 
 ## Phase E - first-run wizard, settings, documentation - PARTIALLY DONE
 

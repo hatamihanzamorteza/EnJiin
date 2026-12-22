@@ -4,6 +4,36 @@
              x:Class="GameStudio.UI.Views.MainWindowView"
              x:DataType="vm:MainWindowViewModel">
   <DockPanel>
+    <Border Classes="updateBanner" DockPanel.Dock="Top" IsVisible="{Binding UpdateBanner.IsVisible}">
+      <Grid ColumnDefinitions="*,Auto" Margin="12,8">
+        <StackPanel Grid.Column="0" Orientation="Vertical" Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="EnJiin" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding UpdateBanner.Version}" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <TextBlock Text="is available" VerticalAlignment="Center" />
+          </StackPanel>
+          <TextBlock Text="{Binding UpdateBanner.StatusText}" Classes="dimText" TextWrapping="Wrap" />
+          <ProgressBar Value="{Binding UpdateBanner.DownloadProgress}"
+                       Maximum="100"
+                       Width="260"
+                       Height="6"
+                       IsVisible="{Binding UpdateBanner.IsDownloading}" Margin="0,4,0,0" />
+          <Expander Header="Release notes" IsExpanded="False" Margin="0,4,0,0"
+                    IsVisible="{Binding !UpdateBanner.ReleaseNotes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock Text="{Binding UpdateBanner.ReleaseNotes}" TextWrapping="Wrap" MaxHeight="160" />
+          </Expander>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Classes="accent"
+                  Command="{Binding UpdateBanner.RestartToUpdateCommand}"
+                  Content="Restart to update" />
+          <Button Classes="flat"
+                  Command="{Binding UpdateBanner.DismissCommand}"
+                  Content="Later" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
     <Border Classes="headerBar" DockPanel.Dock="Top">
       <Grid ColumnDefinitions="*,Auto">
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
