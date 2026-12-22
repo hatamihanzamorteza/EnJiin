@@ -194,9 +194,15 @@ public class ComponentServiceTests : IDisposable
         runner.On(executable, _ => new ProcessResult(0, "postgres (PostgreSQL) 16.4.2", string.Empty, TimedOut: false));
 
         var original = Environment.GetEnvironmentVariable("PATH");
-        Environment.SetEnvironmentVariable("PATH", pathDirectory);
+
+        // Two test classes in this assembly mutate the process PATH;
+        // they serialize on the shared gate instead of racing (xunit
+        // runs classes in parallel).
+        await EnvPathGate.Lock.WaitAsync();
         try
         {
+            Environment.SetEnvironmentVariable("PATH", pathDirectory);
+
             var service = new ComponentService(
                 manifest,
                 _ => Task.FromResult<CatalogDocument?>(null),
@@ -216,6 +222,7 @@ public class ComponentServiceTests : IDisposable
         finally
         {
             Environment.SetEnvironmentVariable("PATH", original);
+            EnvPathGate.Lock.Release();
         }
     }
 

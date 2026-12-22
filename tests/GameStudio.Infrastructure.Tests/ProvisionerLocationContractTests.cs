@@ -160,19 +160,30 @@ public class ProvisionerLocationContractTests : IDisposable
         var stateRoot = Path.Combine(_root, "state-path");
         var tools = ScriptTools(flat, stateRoot);
 
-        var original = Environment.GetEnvironmentVariable("PATH");
-        Environment.SetEnvironmentVariable("PATH", flat);
+        // Two test classes in this assembly mutate the process PATH;
+        // they serialize on the shared gate instead of racing (xunit
+        // runs classes in parallel).
+        await EnvPathGate.Lock.WaitAsync();
         try
         {
-            var provisioned = await ProvisionFromStatusesAsync(PostgresRequirement(), null, tools, stateRoot);
+            var original = Environment.GetEnvironmentVariable("PATH");
+            Environment.SetEnvironmentVariable("PATH", flat);
+            try
+            {
+                var provisioned = await ProvisionFromStatusesAsync(PostgresRequirement(), null, tools, stateRoot);
 
-            Assert.Contains("127.0.0.1", provisioned.ConnectionString);
-            Assert.All(tools.Executed, path => Assert.StartsWith(flat, path, StringComparison.OrdinalIgnoreCase));
-            Assert.DoesNotContain(Path.Combine(flat, "bin"), tools.Executed[0], StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("127.0.0.1", provisioned.ConnectionString);
+                Assert.All(tools.Executed, path => Assert.StartsWith(flat, path, StringComparison.OrdinalIgnoreCase));
+                Assert.DoesNotContain(Path.Combine(flat, "bin"), tools.Executed[0], StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("PATH", original);
+            }
         }
         finally
         {
-            Environment.SetEnvironmentVariable("PATH", original);
+            EnvPathGate.Lock.Release();
         }
     }
 
@@ -284,4 +295,13 @@ public class ProvisionerLocationContractTests : IDisposable
             // Temp leftovers are acceptable in a test run.
         }
     }
+}
+
+/// <summary>
+/// Serializes the tests that mutate the process PATH environment
+/// variable; xunit runs test classes in parallel inside one process.
+/// </summary>
+internal static class EnvPathGate
+{
+    public static readonly SemaphoreSlim Lock = new(1, 1);
 }
