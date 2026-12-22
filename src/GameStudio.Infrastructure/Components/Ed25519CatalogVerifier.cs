@@ -12,7 +12,7 @@ namespace GameStudio.Infrastructure.Components;
 /// </summary>
 public sealed class Ed25519CatalogVerifier : ICatalogVerifier
 {
-    private readonly Ed25519PublicKeyParameters _publicKey;
+    private readonly Ed25519PublicKeyParameters? _publicKey;
 
     /// <summary>
     /// Initializes the verifier with the raw 32-byte public key.
@@ -25,7 +25,7 @@ public sealed class Ed25519CatalogVerifier : ICatalogVerifier
             throw new ArgumentException("The Ed25519 public key must be exactly 32 bytes.", nameof(publicKey));
         }
 
-        _publicKey = new Ed25519PublicKeyParameters(publicKey.ToArray());
+        _publicKey = TryCreateKey(publicKey.ToArray());
     }
 
     /// <summary>
@@ -43,13 +43,32 @@ public sealed class Ed25519CatalogVerifier : ICatalogVerifier
         }
 
         var bytes = Convert.FromHexString(publicKeyHex);
-        _publicKey = new Ed25519PublicKeyParameters(bytes);
+        _publicKey = TryCreateKey(bytes);
+    }
+
+    /// <summary>
+    /// Parses a key, treating one that BouncyCastle rejects (the
+    /// all-zero placeholder, a corrupt value) as no key at all: every
+    /// verification then fails closed instead of the constructor
+    /// throwing, so a placeholder key degrades to "no catalog" rather
+    /// than a startup crash.
+    /// </summary>
+    private static Ed25519PublicKeyParameters? TryCreateKey(byte[] bytes)
+    {
+        try
+        {
+            return new Ed25519PublicKeyParameters(bytes);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     /// <inheritdoc />
     public bool Verify(ReadOnlySpan<byte> document, ReadOnlySpan<byte> signature)
     {
-        if (signature.Length != 64)
+        if (_publicKey is null || signature.Length != 64)
         {
             return false;
         }

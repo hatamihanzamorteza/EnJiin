@@ -32,6 +32,18 @@ public sealed class LoadSettingsStep(
     {
     }
 
+    /// <summary>
+    /// Initializes the step with the production factories and the
+    /// unattended-mode flag.
+    /// </summary>
+    /// <param name="acceptDefaultsSilently">When true, a first run writes defaults without interaction.</param>
+    public LoadSettingsStep(bool acceptDefaultsSilently) : this(
+        stateRoot => new JsonSettingsService(stateRoot),
+        stateRoot => new GameStudio.Infrastructure.FileSecretStore(stateRoot),
+        acceptDefaultsSilently)
+    {
+    }
+
     /// <inheritdoc />
     public async Task<StartupStepResult> RunAsync(StartupContext context)
     {

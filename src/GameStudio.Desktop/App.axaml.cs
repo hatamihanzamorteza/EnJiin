@@ -49,14 +49,17 @@ public class App : Avalonia.Application
         var context = new StartupContext();
         _startupContext = context;
 
+        var options = Program.Options ?? new LaunchOptions();
         var result = await RunStartupAsync(
             context,
             [
                 _singleInstanceStep = new SingleInstanceStep(),
                 new ResolveStorageStep(),
                 _fileLoggingStep = new FileLoggingStep(),
-                new LoadSettingsStep(),
-                new ReconcileComponentsStep(),
+                new LoadSettingsStep(acceptDefaultsSilently: options.AcceptDefaultsSilently),
+                new ReconcileComponentsStep(options.Offline
+                    ? GameStudio.Platform.Policy.MachinePolicy.Load() with { Offline = true }
+                    : null),
                 new StartDatabaseStep(),
                 new MigrateDatabaseStep(),
             ],

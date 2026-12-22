@@ -36,8 +36,9 @@ public sealed class ReconcileComponentsStep : IStartupStep
     /// Initializes the step with the default component service built from
     /// the embedded manifest, the machine policy and the catalog source.
     /// </summary>
-    public ReconcileComponentsStep()
-        : this(ReconcileWithEmbeddedManifest)
+    /// <param name="policyOverride">Replaces the loaded machine policy, for the --offline run modifier.</param>
+    public ReconcileComponentsStep(GameStudio.Platform.Policy.MachinePolicy? policyOverride = null)
+        : this(context => ReconcileWithEmbeddedManifest(context, policyOverride))
     {
     }
 
@@ -81,10 +82,12 @@ public sealed class ReconcileComponentsStep : IStartupStep
         return StartupStepResult.Success;
     }
 
-    private static async Task<IReadOnlyList<ComponentStatus>> ReconcileWithEmbeddedManifest(StartupContext context)
+    private static async Task<IReadOnlyList<ComponentStatus>> ReconcileWithEmbeddedManifest(
+        StartupContext context,
+        GameStudio.Platform.Policy.MachinePolicy? policyOverride = null)
     {
         var manifest = LoadEmbeddedManifest();
-        var policy = GameStudio.Platform.Policy.MachinePolicy.Load();
+        var policy = policyOverride ?? GameStudio.Platform.Policy.MachinePolicy.Load();
         var settings = context.Settings!;
 
         var service = new ComponentService(
