@@ -86,6 +86,8 @@ public sealed class ReconcileComponentsStep : IStartupStep
             context.Storage!.ComponentsRoot,
             policy,
             new GameStudio.Platform.Processes.SystemProcessRunner(),
+            new GameStudio.Components.Resolution.PathCandidateExpander(
+                new GameStudio.Infrastructure.Components.WindowsRegistryLookup()),
             MergeUserPaths(settings, policy));
 
         return await service.ReconcileAsync(settings.DatabaseMode, context.CancellationToken);

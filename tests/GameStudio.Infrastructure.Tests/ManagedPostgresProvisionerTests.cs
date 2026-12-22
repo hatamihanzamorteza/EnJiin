@@ -1,6 +1,6 @@
 using GameStudio.Application;
+using GameStudio.Components.Manifest;
 using GameStudio.Components.Model;
-using GameStudio.Components.Resolution;
 using GameStudio.Components.Tests.Fakes;
 using GameStudio.Infrastructure.Database;
 using GameStudio.Platform.Processes;
@@ -38,15 +38,12 @@ public class ManagedPostgresProvisionerTests : IDisposable
     /// </summary>
     private string ToolPath(string name) => Path.Combine(_postgresPath, "bin", name + (OperatingSystem.IsWindows() ? ".exe" : string.Empty));
 
-    private ResolvedComponent Postgres()
+    private ComponentLocation Postgres()
     {
-        return new ResolvedComponent(
-            ComponentId.Parse("postgresql"),
-            ComponentVersion.Parse("17.5.0"),
-            GameStudio.Components.Resolution.ComponentOrigin.Managed,
+        return new ComponentLocation(
+            "postgresql",
             _postgresPath,
-            "bin/postgres",
-            "test component");
+            Path.Combine(_postgresPath, "bin"));
     }
 
     private ManagedPostgresProvisioner NewProvisioner()
@@ -143,20 +140,15 @@ public class ManagedPostgresProvisionerTests : IDisposable
         Directory.CreateDirectory(empty);
         var provisioner = new ManagedPostgresProvisioner(
             _root,
-            () => new ResolvedComponent(
-                ComponentId.Parse("postgresql"),
-                ComponentVersion.Parse("17.5.0"),
-                GameStudio.Components.Resolution.ComponentOrigin.Managed,
-                empty,
-                "bin/postgres",
-                "test component"),
+            () => new ComponentLocation("postgresql", empty, empty),
             _secrets,
             _runner);
 
         var exception = await Assert.ThrowsAsync<ProvisioningException>(
             () => provisioner.ProvisionAsync(CancellationToken.None));
 
-        Assert.Contains("bin", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("initdb", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Looked for", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

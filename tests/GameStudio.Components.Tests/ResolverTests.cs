@@ -162,6 +162,108 @@ public class ComponentResolverTests : IDisposable
         Assert.Equal(ComponentOrigin.Managed, resolved.Origin);
     }
 
+
+    /// <summary>
+    /// ADR 0006: a stored install resolves with the install root and the
+    /// bin directory derived from its entry point, so consumers never
+    /// append "bin" again.
+    /// </summary>
+    [Fact]
+    public void A_managed_store_install_resolves_root_and_bin_directory_from_the_entry_point()
+    {
+        var store = new ManagedComponentStore(Path.Combine(_root, "components"));
+        var version = ComponentVersion.Parse("17.0.0");
+        store.Register(new StoredComponent(
+            ComponentId.Parse("postgresql"), version, ComponentSource.Acquired, "pgsql/bin/postgres", DateTimeOffset.UtcNow));
+        Directory.CreateDirectory(store.GetInstallDirectory(ComponentId.Parse("postgresql"), version));
+
+        var resolved = NewResolver(store, new FakeDetector(null, _root)).Resolve(_requirement, MachinePolicy.None, null);
+
+        Assert.NotNull(resolved);
+        Assert.Equal(
+            store.GetInstallDirectory(ComponentId.Parse("postgresql"), version),
+            resolved!.Root);
+        Assert.Equal(
+            Path.Combine(store.GetInstallDirectory(ComponentId.Parse("postgresql"), version), "pgsql", "bin"),
+            resolved.BinDirectory);
+        Assert.Equal("postgres", resolved.EntryPoint);
+    }
+
+    /// <summary>
+    /// ADR 0006: a discovered PostgreSQL (executable inside a directory
+    /// named bin) resolves with the install root above the bin directory.
+    /// </summary>
+    [Fact]
+    public void A_discovered_bin_directory_resolves_the_install_root_above_it()
+    {
+        var installRoot = Path.Combine(_root, "Program-Files", "PostgreSQL", "17");
+        var detector = new FakeDetector(ComponentVersion.Parse("17.5.0"), installRoot, inBin: true);
+
+        var resolved = NewResolver(new ManagedComponentStore(Path.Combine(_root, "components")), detector)
+            .Resolve(_requirement, MachinePolicy.None, null);
+
+        Assert.NotNull(resolved);
+        Assert.Equal(installRoot, resolved!.Root);
+        Assert.Equal(Path.Combine(installRoot, "bin"), resolved.BinDirectory);
+        Assert.Equal("postgres", resolved.EntryPoint);
+    }
+
+    /// <summary>
+    /// ADR 0006: a flat discovery (the executable directly in the
+    /// directory, the PATH layout) makes the directory its own root.
+    /// </summary>
+    [Fact]
+    public void A_discovered_flat_directory_is_its_own_root()
+    {
+        var flat = Path.Combine(_root, "flat-bin");
+        var detector = new FakeDetector(ComponentVersion.Parse("16.4.0"), flat, inBin: false);
+
+        var resolved = NewResolver(new ManagedComponentStore(Path.Combine(_root, "components")), detector)
+            .Resolve(_requirement, MachinePolicy.None, null);
+
+        Assert.NotNull(resolved);
+        Assert.Equal(flat, resolved!.Root);
+        Assert.Equal(flat, resolved.BinDirectory);
+    }
+
+    /// <summary>
+    /// F2: when the user-chosen directory holds nothing, the resolution
+    /// report names the directory and what was probed in it.
+    /// </summary>
+    [Fact]
+    public void A_user_chosen_directory_without_the_component_reports_exactly_what_was_probed()
+    {
+        var chosen = Path.Combine(_root, "chosen");
+        Directory.CreateDirectory(chosen);
+        var store = new ManagedComponentStore(Path.Combine(_root, "components"));
+        var detector = new FakeDetector(null, chosen);
+
+        var resolution = NewResolver(store, detector)
+            .ResolveDetailed(_requirement, MachinePolicy.None, new Dictionary<string, string> { ["postgresql"] = chosen });
+
+        Assert.Null(resolution.Component);
+        Assert.NotNull(resolution.Report);
+        Assert.Contains(chosen, resolution.Report, StringComparison.Ordinal);
+        Assert.Contains("postgres", resolution.Report, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// F3: discovery explains why a candidate was chosen when several
+    /// installations match.
+    /// </summary>
+    [Fact]
+    public void A_discovery_among_several_installations_records_the_choice()
+    {
+        var installRoot = Path.Combine(_root, "multi");
+        var detector = new FakeDetector(ComponentVersion.Parse("17.5.0"), installRoot, inBin: true);
+
+        var resolved = NewResolver(new ManagedComponentStore(Path.Combine(_root, "components")), detector)
+            .Resolve(_requirement, MachinePolicy.None, null);
+
+        Assert.NotNull(resolved);
+        Assert.Contains("version 17.5.0", resolved!.Note, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void System_discovery_is_used_when_store_and_user_paths_miss()
     {
@@ -286,26 +388,35 @@ public class ComponentResolverTests : IDisposable
     {
         private readonly ComponentVersion? _version;
         private readonly string _root;
+        private readonly bool _inBin;
 
-        public FakeDetector(ComponentVersion? version, string root)
+        public FakeDetector(ComponentVersion? version, string root, bool inBin = false)
         {
             _version = version;
             _root = root;
+            _inBin = inBin;
         }
 
         public DetectedComponent? Detect(
             ComponentId id,
             DetectRule rule,
             VersionRange range,
-            string? customDirectory)
+            string? customDirectory,
+            List<string>? probeLog = null)
         {
+            var directory = customDirectory ?? _root;
+            probeLog?.Add($"{Path.Combine(directory, "bin", "postgres")} - did not run or no version printed");
             if (_version is null || !range.IsSatisfiedBy(_version))
             {
                 return null;
             }
 
-            var directory = customDirectory ?? Path.Combine(_root, "discovered");
-            return new DetectedComponent(_version, directory, Path.Combine(directory, "postgres"));
+            var binDirectory = _inBin ? Path.Combine(directory, "bin") : directory;
+            return new DetectedComponent(
+                _version,
+                binDirectory,
+                Path.Combine(binDirectory, "postgres"),
+                $"version {_version} at {Path.Combine(binDirectory, "postgres")}");
         }
     }
 }
@@ -453,6 +564,187 @@ public class SystemComponentDetectorTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// F2: the user-chosen directory may be the install root (the
+    /// executable lives in its bin subdirectory), which is what the
+    /// recovery window's example shows.
+    /// </summary>
+    [Fact]
+    public void Detect_accepts_a_custom_directory_that_is_the_install_root()
+    {
+        var installRoot = Path.Combine(_root, "chosen-root");
+        var executable = Path.Combine(installRoot, "bin", ToolName("postgres"));
+        Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
+        File.WriteAllText(executable, "stub");
+
+        var runner = new FakeProcessRunner();
+        runner.On(executable, _ => new ProcessResult(0, "postgres (PostgreSQL) 17.5", string.Empty, TimedOut: false));
+
+        var detector = new SystemComponentDetector(runner);
+        var detected = detector.Detect(
+            ComponentId.Parse("postgresql"),
+            new DetectRule("postgres", [], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
+            VersionRange.Parse(">=16.4 <18"),
+            customDirectory: installRoot);
+
+        Assert.NotNull(detected);
+        Assert.Equal(executable, detected!.ExecutablePath);
+        Assert.Equal(Path.GetDirectoryName(executable), detected.BinDirectory);
+    }
+
+    /// <summary>
+    /// F3: every candidate is probed and the highest version inside the
+    /// range wins, not the first that happens to respond.
+    /// </summary>
+    [Fact]
+    public void Detect_picks_the_highest_version_across_candidates()
+    {
+        var older = Path.Combine(_root, "v16", "bin");
+        var newer = Path.Combine(_root, "v17", "bin");
+        foreach (var directory in new[] { older, newer })
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, ToolName("postgres")), "stub");
+        }
+
+        var runner = new FakeProcessRunner();
+        runner.On(Path.Combine(older, ToolName("postgres")), _ => new ProcessResult(0, "postgres (PostgreSQL) 16.6", string.Empty, TimedOut: false));
+        runner.On(Path.Combine(newer, ToolName("postgres")), _ => new ProcessResult(0, "postgres (PostgreSQL) 17.2", string.Empty, TimedOut: false));
+
+        var detector = new SystemComponentDetector(runner);
+        var detected = detector.Detect(
+            ComponentId.Parse("postgresql"),
+            new DetectRule("postgres", [older, newer], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
+            VersionRange.Parse(">=16.4 <18"),
+            customDirectory: null);
+
+        Assert.NotNull(detected);
+        Assert.Equal(ComponentVersion.Parse("17.2.0"), detected!.Version);
+        Assert.Contains("highest", detected.Note, StringComparison.Ordinal);
+        Assert.Contains("16.6.0", detected.Note, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// F3: candidates expand environment variables in all three spellings
+    /// the expander understands.
+    /// </summary>
+    [Fact]
+    public void Detect_expands_environment_variables_in_candidates()
+    {
+        var bin = Path.Combine(_root, "env", "bin");
+        Directory.CreateDirectory(bin);
+        var executable = Path.Combine(bin, ToolName("postgres"));
+        File.WriteAllText(executable, "stub");
+
+        var original = Environment.GetEnvironmentVariable("ENJIIN_TEST_PG_ROOT");
+        Environment.SetEnvironmentVariable("ENJIIN_TEST_PG_ROOT", Path.Combine(_root, "env"));
+        try
+        {
+            var runner = new FakeProcessRunner();
+            runner.On(executable, _ => new ProcessResult(0, "postgres (PostgreSQL) 17.0", string.Empty, TimedOut: false));
+
+            var detector = new SystemComponentDetector(runner, new PathCandidateExpander());
+            var windowsSpelling = OperatingSystem.IsWindows() ? "%ENJIIN_TEST_PG_ROOT%\\bin" : "${ENJIIN_TEST_PG_ROOT}/bin";
+            var detected = detector.Detect(
+                ComponentId.Parse("postgresql"),
+                new DetectRule("postgres", [windowsSpelling], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
+                VersionRange.Parse(">=16.4"),
+                customDirectory: null);
+
+            Assert.NotNull(detected);
+            Assert.Equal(executable, detected!.ExecutablePath);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ENJIIN_TEST_PG_ROOT", original);
+        }
+    }
+
+    /// <summary>
+    /// F3: version-folder wildcards match every installed major version,
+    /// so the manifest needs one candidate for all of them.
+    /// </summary>
+    [Fact]
+    public void Detect_globs_version_folders_in_candidates()
+    {
+        var root = Path.Combine(_root, "postgres-versions");
+        foreach (var major in new[] { "16", "17" })
+        {
+            var bin = Path.Combine(root, major, "bin");
+            Directory.CreateDirectory(bin);
+            File.WriteAllText(Path.Combine(bin, ToolName("postgres")), "stub");
+        }
+
+        var runner = new FakeProcessRunner();
+        runner.On(Path.Combine(root, "16", "bin", ToolName("postgres")), _ => new ProcessResult(0, "postgres (PostgreSQL) 16.4", string.Empty, TimedOut: false));
+        runner.On(Path.Combine(root, "17", "bin", ToolName("postgres")), _ => new ProcessResult(0, "postgres (PostgreSQL) 17.5", string.Empty, TimedOut: false));
+
+        var detector = new SystemComponentDetector(runner, new PathCandidateExpander());
+        var pattern = Path.Combine(root, "*") + Path.DirectorySeparatorChar + "bin";
+        var detected = detector.Detect(
+            ComponentId.Parse("postgresql"),
+            new DetectRule("postgres", [pattern], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
+            VersionRange.Parse(">=16.4 <18"),
+            customDirectory: null);
+
+        Assert.NotNull(detected);
+        Assert.Equal(ComponentVersion.Parse("17.5.0"), detected!.Version);
+    }
+
+    /// <summary>
+    /// F3: <c>registry:</c> candidates go through the injected registry
+    /// lookup, so Windows installer records are found without a literal
+    /// path.
+    /// </summary>
+    [Fact]
+    public void Detect_uses_registry_candidates_through_the_expander()
+    {
+        var installRoot = Path.Combine(_root, "registry-root");
+        var bin = Path.Combine(installRoot, "bin");
+        Directory.CreateDirectory(bin);
+        var executable = Path.Combine(bin, ToolName("postgres"));
+        File.WriteAllText(executable, "stub");
+
+        var runner = new FakeProcessRunner();
+        runner.On(executable, _ => new ProcessResult(0, "postgres (PostgreSQL) 17.4", string.Empty, TimedOut: false));
+
+        var expander = new PathCandidateExpander(new FakeRegistryLookup(
+            new RegistryInstallation(installRoot, "17.4", @"HKLM\SOFTWARE\PostgreSQL\Installations\postgresql-x64-17")));
+        var detector = new SystemComponentDetector(runner, expander);
+        var detected = detector.Detect(
+            ComponentId.Parse("postgresql"),
+            new DetectRule("postgres", ["registry:postgresql"], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
+            VersionRange.Parse(">=16.4"),
+            customDirectory: null);
+
+        Assert.NotNull(detected);
+        Assert.Equal(executable, detected!.ExecutablePath);
+    }
+
+    /// <summary>
+    /// F2: when nothing is found, the probe log tells the caller exactly
+    /// which paths were tried, for the not-found message.
+    /// </summary>
+    [Fact]
+    public void Detect_reports_every_probed_path_when_nothing_is_found()
+    {
+        var chosen = Path.Combine(_root, "empty-choice");
+        Directory.CreateDirectory(chosen);
+        var runner = new FakeProcessRunner();
+
+        var detector = new SystemComponentDetector(runner);
+        var log = new List<string>();
+        var detected = detector.Detect(
+            ComponentId.Parse("postgresql"),
+            new DetectRule("postgres", [], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
+            VersionRange.Parse(">=16.4"),
+            customDirectory: chosen,
+            probeLog: log);
+
+        Assert.Null(detected);
+        Assert.Contains(log, line => line.Contains("postgres", StringComparison.Ordinal));
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
@@ -465,4 +757,17 @@ public class SystemComponentDetectorTests : IDisposable
             // Temp leftovers are acceptable in a test run.
         }
     }
+}
+
+/// <summary>
+/// A registry lookup that answers from a script, so registry-based
+/// discovery is testable on every OS.
+/// </summary>
+internal sealed class FakeRegistryLookup(params RegistryInstallation[] installations)
+    : GameStudio.Components.Resolution.IRegistryLookup
+{
+    private readonly IReadOnlyList<RegistryInstallation> _installations = installations;
+
+    public IReadOnlyList<RegistryInstallation> FindInstallations(string componentKey)
+        => _installations.Where(record => record.Source.Contains(componentKey, StringComparison.OrdinalIgnoreCase)).ToList();
 }

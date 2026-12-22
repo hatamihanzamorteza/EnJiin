@@ -3,7 +3,6 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using GameStudio.Application;
-using GameStudio.Components.Resolution;
 using GameStudio.Platform.Processes;
 
 namespace GameStudio.Infrastructure.Database;
@@ -30,7 +29,7 @@ public sealed class ManagedPostgresProvisioner : IDatabaseProvisioner
     public const string AppPasswordKey = "database-managed-app-password";
 
     private readonly string _stateRoot;
-    private readonly Func<ResolvedComponent?> _resolvePostgres;
+    private readonly Func<ComponentLocation?> _resolvePostgres;
     private readonly ISecretStore _secretStore;
     private readonly IProcessRunner _processRunner;
 
@@ -40,12 +39,12 @@ public sealed class ManagedPostgresProvisioner : IDatabaseProvisioner
     /// Initializes the provisioner.
     /// </summary>
     /// <param name="stateRoot">The resolved state root; the cluster lives in <c>database/cluster</c> below it.</param>
-    /// <param name="resolvePostgres">Resolves the PostgreSQL component (managed store or system discovery); null when unavailable.</param>
+    /// <param name="resolvePostgres">Resolves the PostgreSQL component location (managed store or system discovery); null when unavailable.</param>
     /// <param name="secretStore">Stores the cluster passwords.</param>
     /// <param name="processRunner">Runs initdb, pg_ctl and psql.</param>
     public ManagedPostgresProvisioner(
         string stateRoot,
-        Func<ResolvedComponent?> resolvePostgres,
+        Func<ComponentLocation?> resolvePostgres,
         ISecretStore secretStore,
         IProcessRunner processRunner)
     {
@@ -74,7 +73,10 @@ public sealed class ManagedPostgresProvisioner : IDatabaseProvisioner
                 "or point the application at an existing server in the database settings.",
                 log: null);
 
-        var binDirectory = Path.Combine(postgres.Path, "bin");
+        // ADR 0006: the location carries the bin directory explicitly;
+        // appending "bin" here again would break discovered installs (the
+        // double-bin bug).
+        var binDirectory = postgres.BinDirectory;
         var initDb = Path.Combine(binDirectory, "initdb" + (OperatingSystem.IsWindows() ? ".exe" : string.Empty));
         var pgCtl = Path.Combine(binDirectory, "pg_ctl" + (OperatingSystem.IsWindows() ? ".exe" : string.Empty));
         var psql = Path.Combine(binDirectory, "psql" + (OperatingSystem.IsWindows() ? ".exe" : string.Empty));
@@ -82,7 +84,8 @@ public sealed class ManagedPostgresProvisioner : IDatabaseProvisioner
         if (!File.Exists(initDb) || !File.Exists(pgCtl))
         {
             throw new ProvisioningException(
-                $"'{postgres.Path}' does not contain a PostgreSQL bin directory with initdb and pg_ctl.",
+                $"'{binDirectory}' does not contain the PostgreSQL tools initdb and pg_ctl. " +
+                $"Looked for '{initDb}' and '{pgCtl}'.",
                 log: null);
         }
 
@@ -146,7 +149,7 @@ public sealed class ManagedPostgresProvisioner : IDatabaseProvisioner
             return;
         }
 
-        var pgCtl = Path.Combine(postgres.Path, "bin", "pg_ctl" + (OperatingSystem.IsWindows() ? ".exe" : string.Empty));
+        var pgCtl = Path.Combine(postgres.BinDirectory, "pg_ctl" + (OperatingSystem.IsWindows() ? ".exe" : string.Empty));
         if (!File.Exists(pgCtl))
         {
             return;

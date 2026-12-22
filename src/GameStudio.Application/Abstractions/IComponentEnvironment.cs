@@ -16,21 +16,51 @@ public enum ComponentOrigin
 }
 
 /// <summary>
+/// Where one component's files live on disk: the install root (the
+/// directory you would version or remove as a unit) and the bin
+/// directory that contains its executables. One unambiguous contract
+/// for every origin (managed store, discovered, user-chosen, policy
+/// pinned, imported) - consumers never append "bin" again (ADR 0006).
+/// </summary>
+/// <param name="Id">The component identifier.</param>
+/// <param name="Root">The install root directory.</param>
+/// <param name="BinDirectory">The directory containing the executables.</param>
+public sealed record ComponentLocation(string Id, string Root, string BinDirectory);
+
+/// <summary>
 /// The state of one required component after reconciliation.
 /// </summary>
 /// <param name="Id">The component identifier.</param>
 /// <param name="Version">The resolved or installed version, or null when unresolved.</param>
 /// <param name="Origin">Where the component comes from, when usable.</param>
-/// <param name="Path">The directory the component lives in, when usable.</param>
+/// <param name="Path">The install root directory the component lives in, when usable.</param>
 /// <param name="IsUsable">True when the application can use the component right now.</param>
 /// <param name="Message">A human-readable explanation for the user-facing dialogs.</param>
+/// <param name="BinDirectory">The directory containing the component's executables, when usable.</param>
 public sealed record ComponentStatus(
     string Id,
     string? Version,
     ComponentOrigin? Origin,
     string? Path,
     bool IsUsable,
-    string Message);
+    string Message,
+    string? BinDirectory = null);
+
+/// <summary>
+/// Resolves the on-disk location of a component this build requires, for
+/// hosts that need to run processes from it (the managed database
+/// provisioner, the diagnostics command). Returns null when the
+/// component is not usable.
+/// </summary>
+public interface IComponentLocator
+{
+    /// <summary>
+    /// Locates a component by identifier.
+    /// </summary>
+    /// <param name="id">The component identifier, for example <c>postgresql</c>.</param>
+    /// <returns>The location, or null when the component is not usable.</returns>
+    ComponentLocation? Locate(string id);
+}
 
 /// <summary>
 /// Reconciles the components the application requires with what is on the

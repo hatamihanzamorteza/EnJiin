@@ -426,6 +426,7 @@ public class DownloadAndInstallTests : IDisposable
 
         var healthy = await acquirer.RunHealthCheckAsync(
             installPath,
+            Path.GetDirectoryName(executable)!,
             new HealthCheck("bin/pg_ctl", ["status"]));
 
         Assert.True(healthy);
@@ -445,6 +446,7 @@ public class DownloadAndInstallTests : IDisposable
 
         var healthy = await acquirer.RunHealthCheckAsync(
             installPath,
+            Path.GetDirectoryName(executable)!,
             new HealthCheck("bin/pg_ctl", ["status"]));
 
         Assert.False(healthy);

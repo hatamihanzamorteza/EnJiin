@@ -35,29 +35,28 @@ public sealed class StartDatabaseStep(
                 .UseNpgsql(connectionString),
             context => new GameStudio.Infrastructure.Database.ManagedPostgresProvisioner(
                 context.Storage!.StateRoot,
-                () => ResolvePostgres(context),
+                () => LocatePostgres(context),
                 new GameStudio.Infrastructure.FileSecretStore(context.Storage.StateRoot),
                 new GameStudio.Platform.Processes.SystemProcessRunner()))
     {
     }
 
-    private static GameStudio.Components.Resolution.ResolvedComponent? ResolvePostgres(StartupContext context)
+    /// <summary>
+    /// The PostgreSQL location reconciliation produced (ADR 0006): the
+    /// install root and the bin directory as resolved, never
+    /// reconstructed with a hard-coded layout.
+    /// </summary>
+    private static ComponentLocation? LocatePostgres(StartupContext context)
     {
         var status = context.ComponentStatuses?.FirstOrDefault(
             component => component.Id == "postgresql" && component.IsUsable);
 
-        if (status?.Path is null)
+        if (status?.Path is null || status.BinDirectory is null)
         {
             return null;
         }
 
-        return new GameStudio.Components.Resolution.ResolvedComponent(
-            GameStudio.Components.Model.ComponentId.Parse(status.Id),
-            GameStudio.Components.Model.ComponentVersion.Parse(status.Version!),
-            GameStudio.Components.Resolution.ComponentOrigin.Managed,
-            status.Path,
-            "bin/postgres",
-            status.Message);
+        return new ComponentLocation(status.Id, status.Path, status.BinDirectory);
     }
 
     /// <summary>

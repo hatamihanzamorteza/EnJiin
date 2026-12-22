@@ -30,6 +30,8 @@ public class App : Avalonia.Application
     private FileLoggingStep? _fileLoggingStep;
     private StartupContext? _startupContext;
     private StartupFailureWindow? _failureWindow;
+    private ActivationSignalPoller? _activationPoller;
+    private MainWindow? _mainWindow;
 
     /// <inheritdoc />
     public override void Initialize()
@@ -116,6 +118,33 @@ public class App : Avalonia.Application
         }
 
         mainWindow.Show();
+
+        // A second launch while this window is open writes the wake-up
+        // file and exits; this poller brings the window to the front.
+        _mainWindow = mainWindow;
+        _activationPoller = ActivationSignalPoller.Start(
+            _singleInstanceStep?.LockDirectory,
+            BringMainWindowToFront);
+    }
+
+    /// <summary>
+    /// The wake-up callback, always on the UI thread: restore a
+    /// minimized window and pull it to the front.
+    /// </summary>
+    private void BringMainWindowToFront()
+    {
+        var window = _mainWindow;
+        if (window is null)
+        {
+            return;
+        }
+
+        if (window.WindowState == Avalonia.Controls.WindowState.Minimized)
+        {
+            window.WindowState = Avalonia.Controls.WindowState.Normal;
+        }
+
+        window.Activate();
     }
 
     private void ShowStartupFailure(StartupContext context, StartupResult result)
@@ -235,6 +264,7 @@ public class App : Avalonia.Application
         finally
         {
             _host?.Dispose();
+            _activationPoller?.Dispose();
             _fileLoggingStep?.Log?.Dispose();
             _singleInstanceStep?.Guard?.Dispose();
         }

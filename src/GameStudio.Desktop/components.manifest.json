@@ -11,19 +11,30 @@
       "detect": {
         "windows": {
           "executableName": "postgres",
-          "pathCandidates": [],
+          "pathCandidates": [
+            "registry:postgresql",
+            "%ProgramFiles%\\PostgreSQL\\*\\bin",
+            "%ProgramFiles(x86)%\\PostgreSQL\\*\\bin"
+          ],
           "versionArguments": [ "--version" ],
           "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"
         },
         "linux": {
           "executableName": "postgres",
-          "pathCandidates": [ "/usr/lib/postgresql/16/bin", "/usr/lib/postgresql/17/bin", "/usr/lib/postgresql/18/bin" ],
+          "pathCandidates": [
+            "/usr/lib/postgresql/*/bin",
+            "/usr/pgsql-*/bin"
+          ],
           "versionArguments": [ "--version" ],
           "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"
         },
         "osx": {
           "executableName": "postgres",
-          "pathCandidates": [ "/opt/homebrew/opt/postgresql@16/bin", "/opt/homebrew/opt/postgresql@17/bin", "/usr/local/opt/postgresql@16/bin" ],
+          "pathCandidates": [
+            "/Applications/Postgres.app/Contents/Versions/*/bin",
+            "/opt/homebrew/opt/postgresql@*/bin",
+            "/usr/local/opt/postgresql@*/bin"
+          ],
           "versionArguments": [ "--version" ],
           "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"
         }

@@ -522,17 +522,22 @@ public sealed class ComponentAcquirer
 
     /// <summary>
     /// Runs the component's health check command inside an installed
-    /// component.
+    /// component. The executable is resolved against the install root
+    /// first (the manifest declares paths like <c>bin/pg_ctl</c>) and the
+    /// bin directory second (a discovered flat layout), each with the
+    /// Windows extension fallback.
     /// </summary>
-    /// <param name="installPath">The install directory.</param>
+    /// <param name="root">The install root directory.</param>
+    /// <param name="binDirectory">The directory containing the executables.</param>
     /// <param name="healthCheck">The health check from the requirements manifest or catalog.</param>
     /// <returns>True when the command exited successfully.</returns>
-    public async Task<bool> RunHealthCheckAsync(string installPath, HealthCheck healthCheck)
+    public async Task<bool> RunHealthCheckAsync(string root, string binDirectory, HealthCheck healthCheck)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(installPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        ArgumentException.ThrowIfNullOrWhiteSpace(binDirectory);
         ArgumentNullException.ThrowIfNull(healthCheck);
 
-        var executable = ResolveExecutable(installPath, healthCheck.Path);
+        var executable = ResolveExecutable(root, binDirectory, healthCheck.Path);
         if (executable is null)
         {
             return false;
@@ -549,23 +554,33 @@ public sealed class ComponentAcquirer
     /// Resolves a component-relative executable, adding the Windows
     /// extension when the manifest or catalog names the bare executable.
     /// </summary>
-    /// <param name="installPath">The install directory.</param>
+    /// <param name="root">The install root directory.</param>
+    /// <param name="binDirectory">The directory containing the executables.</param>
     /// <param name="relativePath">The forward-slash relative path.</param>
     /// <returns>The absolute executable path, or null when it does not exist.</returns>
-    private static string? ResolveExecutable(string installPath, string relativePath)
+    private static string? ResolveExecutable(string root, string binDirectory, string relativePath)
     {
-        var executable = Path.Combine(installPath, relativePath.Replace('/', Path.DirectorySeparatorChar));
-        if (File.Exists(executable))
+        var candidates = new List<string>
         {
-            return executable;
-        }
+            Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar)),
+            Path.Combine(binDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar)),
+            Path.Combine(binDirectory, Path.GetFileName(relativePath.Replace('/', Path.DirectorySeparatorChar))),
+        };
 
-        if (OperatingSystem.IsWindows() && !relativePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        foreach (var candidate in candidates)
         {
-            var withExtension = executable + ".exe";
-            if (File.Exists(withExtension))
+            if (File.Exists(candidate))
             {
-                return withExtension;
+                return candidate;
+            }
+
+            if (OperatingSystem.IsWindows() && !relativePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                var withExtension = candidate + ".exe";
+                if (File.Exists(withExtension))
+                {
+                    return withExtension;
+                }
             }
         }
 

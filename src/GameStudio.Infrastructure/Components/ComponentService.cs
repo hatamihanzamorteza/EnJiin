@@ -26,7 +26,7 @@ public sealed record CatalogDocument(byte[] Document, byte[] Signature);
 /// file, respecting the machine policy); this service decides what is
 /// resolved, what must be acquired, and what is healthy.
 /// </summary>
-public sealed class ComponentService : IComponentService
+public sealed class ComponentService : IComponentService, IComponentLocator
 {
     private readonly RequirementsManifest _manifest;
     private readonly Func<CancellationToken, Task<CatalogDocument?>> _catalogLoader;
@@ -34,6 +34,7 @@ public sealed class ComponentService : IComponentService
     private readonly ManagedComponentStore _store;
     private readonly MachinePolicy _policy;
     private readonly IProcessRunner _processRunner;
+    private readonly IPathCandidateExpander? _pathCandidateExpander;
     private readonly IReadOnlyDictionary<string, string>? _userPaths;
     private readonly AcquisitionOptions _options;
     private readonly ILogger<ComponentService>? _logger;
@@ -47,6 +48,7 @@ public sealed class ComponentService : IComponentService
     /// <param name="componentsRoot">The resolved components root.</param>
     /// <param name="policy">The machine policy.</param>
     /// <param name="processRunner">Runs probes and health checks.</param>
+    /// <param name="pathCandidateExpander">Expands detect-rule path candidates (environment variables, wildcards, registry); null uses the default without registry lookups.</param>
     /// <param name="userPaths">User-chosen component directories by id.</param>
     /// <param name="options">Acquisition tunables.</param>
     /// <param name="logger">Optional logger.</param>
@@ -57,6 +59,7 @@ public sealed class ComponentService : IComponentService
         string componentsRoot,
         MachinePolicy policy,
         IProcessRunner processRunner,
+        IPathCandidateExpander? pathCandidateExpander = null,
         IReadOnlyDictionary<string, string>? userPaths = null,
         AcquisitionOptions? options = null,
         ILogger<ComponentService>? logger = null)
@@ -67,6 +70,7 @@ public sealed class ComponentService : IComponentService
         _store = new ManagedComponentStore(componentsRoot);
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
+        _pathCandidateExpander = pathCandidateExpander;
         _userPaths = userPaths;
         _options = options ?? AcquisitionOptions.Default;
         _logger = logger;
@@ -80,34 +84,42 @@ public sealed class ComponentService : IComponentService
         var statuses = new List<ComponentStatus>(requirements.Count);
         var referenced = new List<(ComponentId Id, ComponentVersion Version)>();
 
-        // The catalog is loaded lazily: a run whose requirements all
-        // resolve locally, or that has no applicable requirements at all
-        // (external database mode), never touches the network.
+        // Loaded lazily on the first component that does not resolve
+        // locally (see the loop).
         ComponentCatalog? catalog = null;
         var catalogLoaded = false;
 
         var acquirer = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options with { MirrorOverride = _policy.ComponentMirrorUrl });
-        var detector = new SystemComponentDetector(_processRunner);
+        var detector = new SystemComponentDetector(_processRunner, _pathCandidateExpander);
         var resolver = new ComponentResolver(_store, detector);
 
         foreach (var requirement in requirements)
         {
-            var resolved = resolver.Resolve(requirement, _policy, _userPaths);
+            var resolution = resolver.ResolveDetailed(requirement, _policy, _userPaths);
+            var resolved = resolution.Component;
 
             if (resolved is not null)
             {
-                referenced.Add((resolved.Id, resolved.Version));
-                statuses.Add(ToStatus(resolved, requirement.Required));
+                var status = await ToStatusAsync(resolved, acquirer, requirement).ConfigureAwait(false);
+                if (status.IsUsable)
+                {
+                    referenced.Add((resolved.Id, resolved.Version));
+                }
+
+                statuses.Add(status);
                 continue;
             }
 
+            // The catalog is loaded lazily on the first miss: a run whose
+            // requirements all resolve locally never touches the network.
             if (!catalogLoaded)
             {
-                catalog = await LoadCatalogAsync(cancellationToken);
+                catalog = await LoadCatalogAsync(cancellationToken).ConfigureAwait(false);
                 catalogLoaded = true;
             }
 
-            var acquired = await AcquireAsync(acquirer, catalog, requirement, cancellationToken);
+            var report = resolution.Report;
+            var acquired = await AcquireAsync(acquirer, catalog, requirement, report, cancellationToken).ConfigureAwait(false);
             if (acquired is { IsUsable: true, Version: not null })
             {
                 referenced.Add((requirement.Id, ComponentVersion.Parse(acquired.Version)));
@@ -127,20 +139,24 @@ public sealed class ComponentService : IComponentService
         ComponentAcquirer acquirer,
         ComponentCatalog? catalog,
         ComponentRequirement requirement,
+        string? resolutionReport,
         CancellationToken cancellationToken)
     {
+        var why = resolutionReport is null
+            ? string.Empty
+            : " " + char.ToUpperInvariant(resolutionReport[0]) + resolutionReport[1..] + ".";
         if (_policy.Offline == true)
         {
             return Unusable(requirement,
                 "The machine policy sets offline mode, and the component is not installed. " +
-                "Import it from a local bundle or install it manually.");
+                "Import it from a local bundle or install it manually." + why);
         }
 
         if (catalog is null)
         {
             return Unusable(requirement,
                 "The component catalog could not be loaded or verified; nothing can be downloaded. " +
-                "Install the component manually and point the application at it, or import it offline.");
+                "Install the component manually and point the application at it, or import it offline." + why);
         }
 
         var entry = catalog.Find(requirement.Id);
@@ -166,7 +182,9 @@ public sealed class ComponentService : IComponentService
 
         if (requirement.HealthCheck is { } healthy && install.InstallPath is not null)
         {
-            var passed = await acquirer.RunHealthCheckAsync(install.InstallPath, healthy);
+            var binDirectory = Path.GetDirectoryName(
+                Path.Combine(install.InstallPath, artefact.EntryPoint.Replace('/', Path.DirectorySeparatorChar)))!;
+            var passed = await acquirer.RunHealthCheckAsync(install.InstallPath, binDirectory, healthy).ConfigureAwait(false);
             if (!passed)
             {
                 return Unusable(requirement,
@@ -181,7 +199,32 @@ public sealed class ComponentService : IComponentService
             Application.ComponentOrigin.Managed,
             install.InstallPath,
             IsUsable: true,
-            $"Installed from the catalog to {install.InstallPath}.");
+            $"Installed from the catalog to {install.InstallPath}.",
+            BinDirectory: Path.GetDirectoryName(
+                Path.Combine(install.InstallPath!, artefact.EntryPoint.Replace('/', Path.DirectorySeparatorChar))));
+    }
+
+    /// <inheritdoc />
+    public ComponentLocation? Locate(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || !ComponentId.TryParse(id, out var componentId))
+        {
+            return null;
+        }
+
+        var requirement = _manifest.Find(componentId);
+        if (requirement is null)
+        {
+            return null;
+        }
+
+        var resolution = new ComponentResolver(
+            _store,
+            new SystemComponentDetector(_processRunner, _pathCandidateExpander))
+            .ResolveDetailed(requirement, _policy, _userPaths);
+        return resolution.Component is { } resolved
+            ? new ComponentLocation(resolved.Id.Value, resolved.Root, resolved.BinDirectory)
+            : null;
     }
 
     /// <inheritdoc />
@@ -194,7 +237,10 @@ public sealed class ComponentService : IComponentService
                 Application.ComponentOrigin.Managed,
                 _store.GetInstallDirectory(entry.Id, entry.Version),
                 IsUsable: true,
-                $"{entry.Source} install from {entry.InstalledUtc:yyyy-MM-dd}."))
+                $"{entry.Source} install from {entry.InstalledUtc:yyyy-MM-dd}.",
+                BinDirectory: Path.GetDirectoryName(Path.Combine(
+                    _store.GetInstallDirectory(entry.Id, entry.Version),
+                    entry.EntryPoint.Replace('/', Path.DirectorySeparatorChar)))))
             .ToList();
     }
 
@@ -221,7 +267,13 @@ public sealed class ComponentService : IComponentService
         }
 
         var acquirer = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options);
-        return await acquirer.RunHealthCheckAsync(_store.GetInstallDirectory(componentId, newest.Version), healthCheck);
+        var binDirectory = Path.GetDirectoryName(
+            Path.Combine(_store.GetInstallDirectory(componentId, newest.Version),
+                newest.EntryPoint.Replace('/', Path.DirectorySeparatorChar)))!;
+        return await acquirer.RunHealthCheckAsync(
+            _store.GetInstallDirectory(componentId, newest.Version),
+            binDirectory,
+            healthCheck).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -250,7 +302,9 @@ public sealed class ComponentService : IComponentService
             import.IsUsable ? Application.ComponentOrigin.Managed : null,
             import.InstallPath,
             import.IsUsable,
-            import.IsUsable ? $"Imported to {import.InstallPath}." : import.Message ?? "The import failed.");
+            import.IsUsable ? $"Imported to {import.InstallPath}." : import.Message ?? "The import failed.",
+            BinDirectory: import.InstallPath is null ? null : Path.GetDirectoryName(
+                Path.Combine(import.InstallPath, entryPoint.Replace('/', Path.DirectorySeparatorChar))));
     }
 
     /// <inheritdoc />
@@ -303,7 +357,10 @@ public sealed class ComponentService : IComponentService
             message);
     }
 
-    private static ComponentStatus ToStatus(ResolvedComponent resolved, bool required)
+    private async Task<ComponentStatus> ToStatusAsync(
+        ResolvedComponent resolved,
+        ComponentAcquirer acquirer,
+        ComponentRequirement requirement)
     {
         var origin = resolved.Origin switch
         {
@@ -313,13 +370,33 @@ public sealed class ComponentService : IComponentService
             _ => Application.ComponentOrigin.External,
         };
 
+        // A resolved component is only reported usable when its health
+        // check (for example <c>bin/pg_ctl --version</c>) also passes: a
+        // version probe of one executable is not proof the whole
+        // installation is complete.
+        if (requirement.HealthCheck is { } healthy
+            && !await acquirer.RunHealthCheckAsync(resolved.Root, resolved.BinDirectory, healthy).ConfigureAwait(false))
+        {
+            return new ComponentStatus(
+                resolved.Id.Value,
+                resolved.Version.ToString(),
+                origin,
+                resolved.Root,
+                IsUsable: false,
+                $"'{resolved.Id}' {resolved.Version} was found at '{resolved.Root}' but its health check " +
+                $"('{healthy.Path} {string.Join(" ", healthy.Arguments)}') failed or the executable is " +
+                "missing. The installation is incomplete or damaged; point EnJiin at a complete one.",
+                BinDirectory: resolved.BinDirectory);
+        }
+
         return new ComponentStatus(
             resolved.Id.Value,
             resolved.Version.ToString(),
             origin,
-            resolved.Path,
+            resolved.Root,
             IsUsable: true,
-            resolved.Note);
+            resolved.Note,
+            BinDirectory: resolved.BinDirectory);
     }
 
     private static ArchiveType DetermineArchiveType(string path)

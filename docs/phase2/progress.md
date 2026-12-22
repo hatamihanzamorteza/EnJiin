@@ -148,6 +148,59 @@ Run: https://github.com/hatamihanzamorteza/EnJiin/actions/runs/50986242231
    `linux-musl-x64` machine. Health checks resolve the Windows
    `.exe` extension for component-relative paths.
 
+## Phase F - review findings on tip 70a71fb
+
+Commit (this one). Local evidence before pushing: 476/476 green on
+Linux, 0 warnings, format gate clean. F1-F4 below; the location
+contract is ADR 0006. **CI status for this commit: recorded in the
+entry below after the run completed.**
+
+1. **F1, the double-bin bug and one location contract.** A resolved
+   component now carries an explicit `Root` (install root) and
+   `BinDirectory` (the directory containing the executables); the entry
+   point is a file name inside the bin directory. The provisioner, the
+   health checks and the application port
+   (`ComponentLocation(Root, BinDirectory)`) never append `bin` again.
+   `StartDatabaseStep` no longer reconstructs the component from a
+   status with a hard-coded `bin/postgres` entry point. Reconciliation
+   now also health-checks resolved external components (a version probe
+   of `postgres` alone is not proof `initdb`/`pg_ctl` exist), so the
+   failure surfaces at reconciliation, in the recovery window, not one
+   step later. Integration matrix with a scripted process runner
+   (`ProvisionerLocationContractTests`): discovered on PATH, discovered
+   in a candidate directory, user-chosen install root, user-chosen bin
+   directory, managed-store install - every one reaches a working
+   provisioner.
+2. **F2, the user-chosen directory contract.** The detector probes both
+   `<dir>/<exe>` and `<dir>/bin/<exe>`, so the recovery window's
+   install-root example works. A user-chosen directory is an explicit
+   instruction: the first in-range hit there wins even when a newer
+   system installation exists. When nothing is found, the message lists
+   exactly which paths were probed.
+3. **F3, discovery is no longer blind.** Detect-rule path candidates
+   expand through `IPathCandidateExpander`: environment variables
+   (`%VAR%`, `${VAR}`, `$VAR`), version-folder wildcards, and
+   `registry:` candidates through `IRegistryLookup`. The Windows
+   adapter reads the EDB installer's records
+   (`HKLM\SOFTWARE\PostgreSQL\Installations\*` / `Base Directory`, key
+   names verified against installer error reports), lives in
+   Infrastructure, and Components/Platform stay BCL-only. Manifest
+   candidates now cover: Windows registry + `%ProgramFiles%\PostgreSQL\*\bin`
+   (both bitness), Linux `/usr/lib/postgresql/*/bin` + `/usr/pgsql-*/bin`,
+   macOS Postgres.app + Homebrew arm/Intel layouts. All system
+   candidates are probed and the highest in-range version wins, with
+   the note recording the choice; only binaries are reused (the private
+   cluster never touches an installed service).
+4. **F4, the wake-up signal is consumed.** The primary instance polls
+   the wake-up file (`ActivationSignalPoller`, 750 ms, deliberate -
+   watchers have edge cases) and posts to the Avalonia dispatcher: a
+   second launch restores a minimised window and brings it to the
+   front. Signalling covered by `ActivationSignalPollerTests` with the
+   real guard; the final window hop is manual check M1 in
+   docs/qa/phase2-e2e.md.
+5. The manifest stays at schema 2: the candidate expansion is additive
+   and plain paths still expand to themselves.
+
 ## Phase D - installer, updater, release pipelines - NOT STARTED
 
 Outstanding work, in order:
@@ -202,7 +255,3 @@ Outstanding work, in order:
   The release runbook must define the real feed before any release.
 - No release artifacts exist yet (Phase D); `v0.1.0` is a source tag,
   not a downloadable build.
-- The primary instance does not yet poll the wake-up file to bring its
-  window to the front when a second instance starts; the signal is
-  written and consumed by tests, the UI wiring comes with Phase D's
-  Velopack activation handling.
