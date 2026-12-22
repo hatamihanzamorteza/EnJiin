@@ -19,6 +19,14 @@ namespace GameStudio.Desktop.Startup;
 /// </summary>
 public sealed class ReconcileComponentsStep : IStartupStep
 {
+    /// <summary>
+    /// A Debug-only environment variable overriding the catalog
+    /// verification public key, for local development and tests. Release
+    /// builds ignore it; only the machine policy can pin a different
+    /// trust root there.
+    /// </summary>
+    public const string CatalogPublicKeyVariable = "ENJIIN_CATALOG_PUBLIC_KEY";
+
     private readonly Func<StartupContext, Task<IReadOnlyList<ComponentStatus>>> _reconcile;
 
     /// <summary>Gets the step display name.</summary>
@@ -81,7 +89,7 @@ public sealed class ReconcileComponentsStep : IStartupStep
 
         var service = new ComponentService(
             manifest,
-            CatalogLoader.Create(policy),
+            GameStudio.Infrastructure.Components.CatalogFeed.CreateLoader(policy),
             new Ed25519CatalogVerifier(ResolveCatalogPublicKey(policy)),
             context.Storage!.ComponentsRoot,
             policy,
@@ -111,7 +119,7 @@ public sealed class ReconcileComponentsStep : IStartupStep
         }
 
 #if DEBUG
-        var development = Environment.GetEnvironmentVariable(CatalogLoader.CatalogPublicKeyVariable);
+        var development = Environment.GetEnvironmentVariable(CatalogPublicKeyVariable);
         if (!string.IsNullOrWhiteSpace(development) && IsHexKey(development))
         {
             return development.Trim().ToLowerInvariant();

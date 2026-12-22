@@ -46,5 +46,5 @@ dotnet vpk pack \
     --mainExe "EnJiin" \
     --icon "$icon" \
     --outputDir "$output_dir" \
-    "${notes_args[@]}" \
-    "${sign_args[@]}"
+    "${notes_args[@]+"${notes_args[@]}"}" \
+    "${sign_args[@]+"${sign_args[@]}"}"

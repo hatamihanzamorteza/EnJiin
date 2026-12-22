@@ -33,6 +33,7 @@ public sealed class AssemblyReferenceRules
         "GameStudio.UI",
         "GameStudio.CatalogBuilder",
         "GameStudio.CatalogSigner",
+        "GameStudio.FakeFeed",
         "GameStudio.TemplateValidator",
     ];
 

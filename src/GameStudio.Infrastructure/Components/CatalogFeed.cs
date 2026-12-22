@@ -1,32 +1,24 @@
-using GameStudio.Components.Acquisition;
-using GameStudio.Infrastructure.Components;
+using System.Net.Http;
 using GameStudio.Platform.Policy;
 
-namespace GameStudio.Desktop.Startup;
+namespace GameStudio.Infrastructure.Components;
 
 /// <summary>
-/// Loads the signed component catalog. The source URL comes from the
-/// machine policy or the <c>ENJIIN_COMPONENT_CATALOG_URL</c> environment
-/// variable; both fall back to this repository's latest GitHub release
-/// asset, whose download URL redirects to the actual file (the HTTP
-/// transport follows redirects). While the repository is private the
-/// default URL answers 404/403, which means "feed unavailable": the
-/// loader returns no catalog and the run continues from the managed
-/// store, user paths and system discovery. An unverified or
-/// unreachable catalog is reported as absent, never as usable.
+/// Resolves and loads the signed component catalog. The source URL comes
+/// from the machine policy or the <c>ENJIIN_COMPONENT_CATALOG_URL</c>
+/// environment variable; both fall back to this repository's latest
+/// GitHub release asset, whose download URL redirects to the actual file
+/// (the HTTP transport follows redirects). While the repository is
+/// private the default URL answers 404/403, which means "feed
+/// unavailable": the loader returns no catalog and the run continues
+/// from the managed store, user paths and system discovery. An
+/// unverified or unreachable catalog is reported as absent, never as
+/// usable.
 /// </summary>
-internal static class CatalogLoader
+public static class CatalogFeed
 {
     /// <summary>The environment variable holding the catalog URL.</summary>
     public const string CatalogUrlVariable = "ENJIIN_COMPONENT_CATALOG_URL";
-
-    /// <summary>
-    /// A Debug-only environment variable overriding the catalog
-    /// verification public key, for local development and tests. Release
-    /// builds ignore it; only the machine policy can pin a different
-    /// trust root there.
-    /// </summary>
-    public const string CatalogPublicKeyVariable = "ENJIIN_CATALOG_PUBLIC_KEY";
 
     /// <summary>
     /// The default catalog location: the latest release of this
@@ -63,12 +55,16 @@ internal static class CatalogLoader
 
     /// <summary>
     /// Creates the loader for a given machine policy and environment
-    /// accessor.
+    /// accessor: a function the component service calls when it first
+    /// needs the catalog. Unreachable, unparseable or unverified feeds
+    /// answer null.
     /// </summary>
     /// <param name="policy">The machine policy; its catalog URL outranks the environment variable.</param>
     /// <param name="environment">Reads environment variables; defaults to the process environment.</param>
     /// <returns>A catalog loader for the component service.</returns>
-    public static Func<CancellationToken, Task<CatalogDocument?>> Create(MachinePolicy? policy = null, Func<string, string?>? environment = null)
+    public static Func<CancellationToken, Task<CatalogDocument?>> CreateLoader(
+        MachinePolicy? policy = null,
+        Func<string, string?>? environment = null)
     {
         var url = ResolveUrl(policy, environment);
 
@@ -81,7 +77,7 @@ internal static class CatalogLoader
 
             try
             {
-                using var transport = new HttpDownloadTransport();
+                using var transport = new GameStudio.Components.Acquisition.HttpDownloadTransport();
                 using var documentStream = await transport.TryOpenAsync(url, 0, cancellationToken);
                 if (documentStream is null)
                 {

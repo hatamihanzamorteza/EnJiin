@@ -38,4 +38,4 @@ dotnet vpk pack \
     --icon "$icon" \
     --categories "Development" \
     --outputDir "$output_dir" \
-    "${notes_args[@]}"
+    "${notes_args[@]+"${notes_args[@]}"}"

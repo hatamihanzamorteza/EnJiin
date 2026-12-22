@@ -68,6 +68,12 @@ public static class Program
             };
             var json = JsonSerializer.Serialize(document, WriteOptions);
 
+            var outputDirectory = Path.GetDirectoryName(Path.GetFullPath(options.OutputPath));
+            if (!string.IsNullOrEmpty(outputDirectory))
+            {
+                Directory.CreateDirectory(outputDirectory);
+            }
+
             // Self-check: the emitted document must parse with the same
             // validator the application uses, so a structurally broken
             // catalog can never reach the signer.
