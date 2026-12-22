@@ -9,12 +9,17 @@ name: nightly
 on:
   push:
     branches: [main]
+    tags: ['dryrun-nightly']
   workflow_dispatch:
     inputs:
       dry_run:
         description: 'Dry run: build, pack and sign-if-possible, publish nothing'
         type: boolean
         default: true
+
+# The dryrun-nightly tag exists so the nightly pipeline can be
+# exercised before this branch merges (workflow_dispatch only lists
+# default-branch workflows); it is ephemeral and deleted after the run.
 
 permissions:
   contents: read
@@ -56,6 +61,8 @@ jobs:
 
           if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
             dry_run="${{ inputs.dry_run }}"
+          elif [ "$GITHUB_REF" == "refs/tags/dryrun-nightly" ]; then
+            dry_run=true
           else
             dry_run=false
           fi

@@ -25,6 +25,13 @@ on:
         type: boolean
         default: true
 
+# Note on dry-run triggers: workflow_dispatch only lists workflows that
+# exist on the default branch, so before this branch merges a dry run
+# is executed by pushing an ephemeral tag matching v*-dryrun.N (deleted
+# afterwards; tags carry no history). The prepare job maps that version
+# shape to dry_run=true. Both paths build, pack and sign-if-possible
+# but publish nothing.
+
 permissions:
   contents: read
 
@@ -53,7 +60,13 @@ jobs:
             dry_run=true
           fi
 
-          if [[ "$version" == *-* ]]; then
+          # An ephemeral dry-run tag (v0.1.0-dryrun.12) exercises the full
+          # pipeline on any branch without publishing anything.
+          if [[ "$version" == *-dryrun.* ]]; then
+            dry_run=true
+          fi
+
+          if [[ "$version" == *-* && "$version" != *-dryrun.* ]]; then
             is_prerelease=true
             channel_suffix="-beta"
           else
