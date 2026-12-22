@@ -1,18 +1,6 @@
+using GameStudio.Application;
+
 namespace GameStudio.UI.Services;
-
-/// <summary>
-/// How the desktop client reaches its PostgreSQL database. Managed mode
-/// runs a private local instance provisioned by the application; external
-/// mode connects to a user-supplied server.
-/// </summary>
-public enum DatabaseMode
-{
-    /// <summary>A private, local PostgreSQL instance started by EnJiin (default).</summary>
-    Managed,
-
-    /// <summary>A user-supplied PostgreSQL server over the network.</summary>
-    External,
-}
 
 /// <summary>
 /// The persisted application settings of the desktop client. Secrets are
@@ -25,13 +13,15 @@ public enum DatabaseMode
 /// <param name="ThemeMode">The theme mode: System, Light or Dark.</param>
 /// <param name="UpdateChannel">The update channel: Stable, Beta or Nightly.</param>
 /// <param name="FirstRunCompleted">A value indicating whether the first-run wizard has been completed.</param>
+/// <param name="ComponentPaths">User-chosen component directories by component id, overriding discovery for those components. Machine policy pins still outrank these.</param>
 public sealed record AppSettings(
     string WorkspaceRoot,
     DatabaseMode DatabaseMode,
     string ExternalDatabaseSecretKey,
     string ThemeMode,
     string UpdateChannel,
-    bool FirstRunCompleted)
+    bool FirstRunCompleted,
+    IReadOnlyDictionary<string, string>? ComponentPaths = null)
 {
     /// <summary>Gets the secret key under which the external connection string is stored.</summary>
     public const string ExternalDatabaseSecretKeyName = "database-external-connection";

@@ -94,9 +94,10 @@ public sealed class StartDatabaseStep(
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             return StartupStepResult.Failure(
-                "No external database is configured. Open Settings and enter the " +
-                "connection string of your PostgreSQL server (for the development stack: " +
-                "docker compose up -d, then Host=localhost;Port=5432;Database=gamestudio;...");
+                "No external database is configured. Enter the connection string of your " +
+                "PostgreSQL server below and retry (for the development stack: docker compose " +
+                "up -d, then Host=localhost;Port=5432;Database=gamestudio;...), or switch back " +
+                "to the managed local database.");
         }
 
         try
@@ -110,16 +111,16 @@ public sealed class StartDatabaseStep(
             {
                 return StartupStepResult.Failure(
                     "The database server is not reachable. Check that PostgreSQL is running " +
-                    "and that the connection settings in Settings are correct. The server " +
-                    "reported no connection.");
+                    "and that the connection string below is correct. The server reported no " +
+                    "connection.");
             }
         }
         catch (Exception ex)
         {
             return StartupStepResult.Failure(
                 "The database server rejected the connection: " + ex.Message +
-                " Check that PostgreSQL is running and that the connection settings in " +
-                "Settings are correct.", ex);
+                " Check that PostgreSQL is running and that the connection string below is " +
+                "correct.", ex);
         }
 
         ConnectionString = connectionString;
@@ -136,8 +137,8 @@ public sealed class StartDatabaseStep(
         {
             return StartupStepResult.Failure(
                 "The managed database needs a usable PostgreSQL component, and component " +
-                "reconciliation did not provide one. Check the components section of Settings, " +
-                "or switch to an external server there.");
+                "reconciliation did not provide one. Point EnJiin at an existing PostgreSQL " +
+                "installation or import one below, or switch to an external server.");
         }
 
         var provisioner = provisionerFactory(context);
@@ -156,7 +157,7 @@ public sealed class StartDatabaseStep(
                 await provisioner.StopAsync(CancellationToken.None).ConfigureAwait(false);
                 return StartupStepResult.Failure(
                     "The managed database started but did not accept connections. " +
-                    "Try again, or switch to an external server in Settings.");
+                    "Retry, or switch to an external server below.");
             }
 
             context.DatabaseProvisioner = provisioner;

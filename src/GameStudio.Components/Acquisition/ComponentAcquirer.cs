@@ -521,19 +521,19 @@ public sealed class ComponentAcquirer
     }
 
     /// <summary>
-    /// Runs the catalog health check command inside an installed
+    /// Runs the component's health check command inside an installed
     /// component.
     /// </summary>
     /// <param name="installPath">The install directory.</param>
-    /// <param name="healthCheck">The health check from the catalog.</param>
+    /// <param name="healthCheck">The health check from the requirements manifest or catalog.</param>
     /// <returns>True when the command exited successfully.</returns>
     public async Task<bool> RunHealthCheckAsync(string installPath, HealthCheck healthCheck)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(installPath);
         ArgumentNullException.ThrowIfNull(healthCheck);
 
-        var executable = Path.Combine(installPath, healthCheck.Path.Replace('/', Path.DirectorySeparatorChar));
-        if (!File.Exists(executable))
+        var executable = ResolveExecutable(installPath, healthCheck.Path);
+        if (executable is null)
         {
             return false;
         }
@@ -543,6 +543,33 @@ public sealed class ComponentAcquirer
             healthCheck.Arguments,
             TimeSpan.FromSeconds(30));
         return result.Succeeded;
+    }
+
+    /// <summary>
+    /// Resolves a component-relative executable, adding the Windows
+    /// extension when the manifest or catalog names the bare executable.
+    /// </summary>
+    /// <param name="installPath">The install directory.</param>
+    /// <param name="relativePath">The forward-slash relative path.</param>
+    /// <returns>The absolute executable path, or null when it does not exist.</returns>
+    private static string? ResolveExecutable(string installPath, string relativePath)
+    {
+        var executable = Path.Combine(installPath, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        if (File.Exists(executable))
+        {
+            return executable;
+        }
+
+        if (OperatingSystem.IsWindows() && !relativePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            var withExtension = executable + ".exe";
+            if (File.Exists(withExtension))
+            {
+                return withExtension;
+            }
+        }
+
+        return null;
     }
 
     private async Task DelayAsync(int attempt, CancellationToken cancellationToken)

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using GameStudio.Application;
 using GameStudio.Components.Acquisition;
@@ -16,7 +17,10 @@ namespace GameStudio.Infrastructure.Tests;
 /// Reconciliation end to end: the requirements manifest misses, the
 /// signed catalog is loaded and verified, the artefact is downloaded
 /// from a real local HTTP server, installed, health-checked and kept by
-/// the garbage collector.
+/// the garbage collector. Also the conditional-requirement behaviour:
+/// external mode starts with zero components, managed mode without a
+/// usable PostgreSQL degrades to a recoverable state, and a PostgreSQL
+/// on the PATH is discovered and reused with no catalog at all.
 /// </summary>
 public class ComponentServiceTests : IDisposable
 {
@@ -47,21 +51,43 @@ public class ComponentServiceTests : IDisposable
         return signer.GenerateSignature();
     }
 
+    /// <summary>
+    /// A manifest requirement conditioned on the managed database, with
+    /// detection rules for all three operating systems, mirroring the
+    /// shipped postgresql requirement. No health check: the post-install
+    /// health-check command itself is covered by the acquirer tests.
+    /// </summary>
+    private static ComponentRequirement PostgresRequirement()
+    {
+        var detect = new Dictionary<string, DetectRule>(StringComparer.Ordinal)
+        {
+            ["windows"] = new DetectRule("postgres", [], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
+            ["linux"] = new DetectRule("postgres", [], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
+            ["osx"] = new DetectRule("postgres", [], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
+        };
+
+        return new ComponentRequirement(
+            ComponentId.Parse("postgresql"),
+            ComponentKind.Service,
+            VersionRange.Parse(">=16.4 <18"),
+            Required: true,
+            Description: "The project database.",
+            Condition: ComponentCondition.ManagedDatabase,
+            Detect: detect,
+            HealthCheck: null);
+    }
+
     [Fact]
     public async Task Reconcile_acquires_a_missing_component_from_the_signed_catalog()
     {
-        // A raw artefact served by a real local server.
+        // A raw artefact served by a real local server, cataloged for the
+        // platform the test runs on.
         var document = new byte[2048];
         Random.Shared.NextBytes(document);
         using var server = new LocalHttpServer(document);
         var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
 
-        var manifest = RequirementsManifest.Create(new ComponentRequirement(
-            ComponentId.Parse("postgresql"),
-            ComponentKind.Service,
-            VersionRange.Parse(">=16.4 <18"),
-            Required: true,
-            Description: "The project database."));
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
 
         var catalogJson = $$"""
         {
@@ -72,7 +98,7 @@ public class ComponentServiceTests : IDisposable
             "versions": [{
               "version": "17.5.0",
               "artefacts": [{
-                "runtimeId": "linux-x64",
+                "runtimeId": "{{RuntimeInformation.RuntimeIdentifier}}",
                 "url": "{{server.DocumentUrl}}",
                 "sha256": "{{hash}}",
                 "size": {{document.Length}},
@@ -94,7 +120,7 @@ public class ComponentServiceTests : IDisposable
             new FakeProcessRunner(),
             options: new AcquisitionOptions(AttemptsPerUrl: 2, RetryDelay: TimeSpan.FromMilliseconds(10)));
 
-        var statuses = await service.ReconcileAsync(CancellationToken.None);
+        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
 
         var status = Assert.Single(statuses);
         Assert.True(status.IsUsable, status.Message);
@@ -105,14 +131,98 @@ public class ComponentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Reconcile_skips_conditional_requirements_in_external_database_mode()
+    {
+        // External mode: the postgresql requirement does not apply, the
+        // catalog is never even loaded, and the run needs zero components.
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogLoaded = false;
+
+        var service = new ComponentService(
+            manifest,
+            _ =>
+            {
+                catalogLoaded = true;
+                return Task.FromResult<CatalogDocument?>(new CatalogDocument("x"u8.ToArray(), new byte[64]));
+            },
+            new Ed25519CatalogVerifier(_publicHex),
+            Path.Combine(_root, "components"),
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var statuses = await service.ReconcileAsync(DatabaseMode.External, CancellationToken.None);
+
+        Assert.Empty(statuses);
+        Assert.False(catalogLoaded);
+    }
+
+    [Fact]
+    public async Task Reconcile_without_catalog_or_discovery_reports_a_recoverable_state()
+    {
+        // Managed mode with nothing on the machine and no catalog: a
+        // status the startup pipeline turns into the recovery window,
+        // never a crash.
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(null),
+            new Ed25519CatalogVerifier(_publicHex),
+            Path.Combine(_root, "components"),
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+
+        var status = Assert.Single(statuses);
+        Assert.False(status.IsUsable);
+        Assert.Contains("catalog", status.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Reconcile_discovers_a_postgresql_on_the_process_path_without_a_catalog()
+    {
+        // No catalog, no store: a fake postgres answering on the PATH is
+        // discovered, validated and reused; nothing is downloaded.
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var pathDirectory = Path.Combine(_root, "on-path");
+        Directory.CreateDirectory(pathDirectory);
+        var executable = Path.Combine(pathDirectory, "postgres" + (OperatingSystem.IsWindows() ? ".exe" : string.Empty));
+        File.WriteAllText(executable, "stub");
+
+        var runner = new FakeProcessRunner();
+        runner.On(executable, _ => new ProcessResult(0, "postgres (PostgreSQL) 16.4.2", string.Empty, TimedOut: false));
+
+        var original = Environment.GetEnvironmentVariable("PATH");
+        Environment.SetEnvironmentVariable("PATH", pathDirectory);
+        try
+        {
+            var service = new ComponentService(
+                manifest,
+                _ => Task.FromResult<CatalogDocument?>(null),
+                new Ed25519CatalogVerifier(_publicHex),
+                Path.Combine(_root, "components"),
+                MachinePolicy.None,
+                runner);
+
+            var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+
+            var status = Assert.Single(statuses);
+            Assert.True(status.IsUsable, status.Message);
+            Assert.Equal("16.4.2", status.Version);
+            Assert.Equal(ComponentOrigin.External, status.Origin);
+            Assert.Equal(pathDirectory, status.Path, StringComparer.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PATH", original);
+        }
+    }
+
+    [Fact]
     public async Task Reconcile_reports_a_tampered_catalog_as_unusable()
     {
-        var manifest = RequirementsManifest.Create(new ComponentRequirement(
-            ComponentId.Parse("postgresql"),
-            ComponentKind.Service,
-            VersionRange.Parse(">=16.4"),
-            Required: true,
-            Description: "The project database."));
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
 
         var catalogBytes = "{}"u8.ToArray(); // never even parsed
         var service = new ComponentService(
@@ -123,7 +233,7 @@ public class ComponentServiceTests : IDisposable
             MachinePolicy.None,
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(CancellationToken.None);
+        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
@@ -133,12 +243,7 @@ public class ComponentServiceTests : IDisposable
     [Fact]
     public async Task Reconcile_respects_the_offline_policy()
     {
-        var manifest = RequirementsManifest.Create(new ComponentRequirement(
-            ComponentId.Parse("postgresql"),
-            ComponentKind.Service,
-            VersionRange.Parse(">=16.4"),
-            Required: true,
-            Description: "The project database."));
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
 
         CatalogDocument? neverLoaded = null;
         var service = new ComponentService(
@@ -156,7 +261,7 @@ public class ComponentServiceTests : IDisposable
                 StateRoot: null, ComponentsRoot: null, WorkspaceRoot: null, PinnedComponents: null),
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(CancellationToken.None);
+        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
@@ -170,12 +275,7 @@ public class ComponentServiceTests : IDisposable
         var document = new byte[512];
         using var server = new LocalHttpServer(document);
 
-        var manifest = RequirementsManifest.Create(new ComponentRequirement(
-            ComponentId.Parse("postgresql"),
-            ComponentKind.Service,
-            VersionRange.Parse(">=16.4"),
-            Required: true,
-            Description: "The project database."));
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
 
         var componentsRoot = Path.Combine(_root, "components");
         var store = new GameStudio.Components.Store.ManagedComponentStore(componentsRoot);
@@ -194,7 +294,7 @@ public class ComponentServiceTests : IDisposable
             MachinePolicy.None,
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(CancellationToken.None);
+        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
 
         var status = Assert.Single(statuses);
         Assert.True(status.IsUsable, status.Message);
@@ -206,12 +306,7 @@ public class ComponentServiceTests : IDisposable
     [Fact]
     public async Task Import_makes_a_component_usable_without_network()
     {
-        var manifest = RequirementsManifest.Create(new ComponentRequirement(
-            ComponentId.Parse("postgresql"),
-            ComponentKind.Service,
-            VersionRange.Parse(">=16.4"),
-            Required: true,
-            Description: "The project database."));
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
 
         var source = Path.Combine(_root, "bundle");
         Directory.CreateDirectory(Path.Combine(source, "bin"));
@@ -231,7 +326,7 @@ public class ComponentServiceTests : IDisposable
         Assert.True(File.Exists(Path.Combine(import.Path!, "bin", "postgres")));
 
         // The imported version now satisfies reconciliation.
-        var statuses = await service.ReconcileAsync(CancellationToken.None);
+        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
         Assert.True(Assert.Single(statuses).IsUsable);
     }
 

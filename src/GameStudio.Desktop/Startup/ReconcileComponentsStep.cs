@@ -1,17 +1,21 @@
 using GameStudio.Application;
 using GameStudio.Components.Manifest;
 using GameStudio.Infrastructure.Components;
+using GameStudio.UI.Services;
 
 namespace GameStudio.Desktop.Startup;
 
 /// <summary>
-/// Reconciles the components this build requires with what is on the
-/// machine: resolve first (policy pin, user path, managed store, system
-/// discovery), acquire what is missing and verifiable, health-check the
-/// results, then garbage-collect old versions. A required component that
-/// ends up unusable fails the pipeline with an actionable message; the
-/// statuses land in the startup context for the database step and the
-/// diagnostics view.
+/// Reconciles the components this build requires - for the database mode
+/// the user selected - with what is on the machine: resolve first (policy
+/// pin, user path, managed store, system discovery), acquire what is
+/// missing and verifiable, health-check the results, then
+/// garbage-collect old versions. A requirement conditioned on the managed
+/// database is skipped entirely in external mode, so an external server
+/// starts with zero components. A required component that ends up
+/// unusable fails the pipeline with a message that points at the
+/// recovery options of the startup failure window; the statuses land in
+/// the startup context for the database step and the diagnostics view.
 /// </summary>
 public sealed class ReconcileComponentsStep : IStartupStep
 {
@@ -41,9 +45,9 @@ public sealed class ReconcileComponentsStep : IStartupStep
     /// <inheritdoc />
     public async Task<StartupStepResult> RunAsync(StartupContext context)
     {
-        if (context.Storage is null)
+        if (context.Storage is null || context.Settings is null)
         {
-            return StartupStepResult.Failure("Storage must be resolved before components can be reconciled.");
+            return StartupStepResult.Failure("Storage and settings must load before components can be reconciled.");
         }
 
         var statuses = await _reconcile(context);
@@ -62,8 +66,8 @@ public sealed class ReconcileComponentsStep : IStartupStep
             var first = missing[0];
             return StartupStepResult.Failure(
                 $"A required component is not usable: '{first.Id}'. {first.Message} " +
-                "Open Settings, install it, import it offline, or point the application at an " +
-                "existing installation.");
+                "Use the options below: point EnJiin at an existing installation, import the " +
+                "component offline, or switch the database to an external server.");
         }
 
         return StartupStepResult.Success;
@@ -73,17 +77,53 @@ public sealed class ReconcileComponentsStep : IStartupStep
     {
         var manifest = LoadEmbeddedManifest();
         var policy = GameStudio.Platform.Policy.MachinePolicy.Load();
+        var settings = context.Settings!;
 
         var service = new ComponentService(
             manifest,
-            CatalogLoader.Create(),
+            CatalogLoader.Create(policy),
             new Ed25519CatalogVerifier(ProductInfo.CatalogPublicKey),
             context.Storage!.ComponentsRoot,
             policy,
-            new GameStudio.Platform.Processes.SystemProcessRunner());
+            new GameStudio.Platform.Processes.SystemProcessRunner(),
+            MergeUserPaths(settings, policy));
 
-        return await service.ReconcileAsync(context.CancellationToken);
+        return await service.ReconcileAsync(settings.DatabaseMode, context.CancellationToken);
     }
+
+    /// <summary>
+    /// Merges the user-chosen component directories with the
+    /// administrator's: the machine policy wins where both name the same
+    /// component.
+    /// </summary>
+    /// <param name="settings">The loaded user settings.</param>
+    /// <param name="policy">The machine policy.</param>
+    /// <returns>Component directories by id, or null when nobody chose any.</returns>
+    internal static IReadOnlyDictionary<string, string>? MergeUserPaths(AppSettings settings, GameStudio.Platform.Policy.MachinePolicy policy)
+    {
+        var merged = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        foreach (var (id, path) in settings.ComponentPaths ?? EmptyPaths)
+        {
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                merged[id] = path;
+            }
+        }
+
+        foreach (var (id, path) in policy.ComponentPaths ?? EmptyPaths)
+        {
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                merged[id] = path;
+            }
+        }
+
+        return merged.Count == 0 ? null : merged;
+    }
+
+    private static readonly IReadOnlyDictionary<string, string> EmptyPaths =
+        new Dictionary<string, string>();
 
     private static RequirementsManifest LoadEmbeddedManifest()
     {

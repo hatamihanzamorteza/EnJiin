@@ -1,3 +1,4 @@
+using GameStudio.Application;
 using GameStudio.UI.Services;
 using GameStudio.UI.ViewModels;
 using Xunit;

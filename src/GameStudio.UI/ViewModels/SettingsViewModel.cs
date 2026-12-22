@@ -2,7 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GameStudio.Application;
 using GameStudio.UI.Services;
-using DbMode = GameStudio.UI.Services.DatabaseMode;
+using DbMode = GameStudio.Application.DatabaseMode;
 
 namespace GameStudio.UI.ViewModels;
 

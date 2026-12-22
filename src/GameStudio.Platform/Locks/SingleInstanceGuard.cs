@@ -6,9 +6,9 @@ namespace GameStudio.Platform.Locks;
 /// Guards that only one EnJiin process runs at a time for a given user.
 /// On Windows this is a named mutex, which the OS releases reliably even
 /// after a crash; elsewhere it is an exclusively held lock file. When the
-/// guard reports that another instance is running, the new process shows
-/// the existing instance's window and exits (activation is handled by the
-/// desktop host).
+/// guard reports that another instance is running, the new process writes
+/// a wake-up file (all OSes) so the existing instance can bring its window
+/// to the front, and exits.
 /// </summary>
 public sealed class SingleInstanceGuard : IDisposable
 {
@@ -65,18 +65,15 @@ public sealed class SingleInstanceGuard : IDisposable
     }
 
     /// <summary>
-    /// Signals the running instance to show its window. On non-Windows
-    /// systems this writes a wake-up file next to the lock; the primary
-    /// instance watches for it.
+    /// Signals the running instance to show its window. The wake-up file
+    /// works on every OS: the mutex decides ownership on Windows, but the
+    /// file is the cross-platform way for the second process to ask the
+    /// first one to come to the front. The primary instance polls and
+    /// consumes the file.
     /// </summary>
     /// <param name="lockDirectory">Where the wake-up file is written.</param>
     public void SignalExistingInstance(string lockDirectory)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         try
         {
             Directory.CreateDirectory(lockDirectory);

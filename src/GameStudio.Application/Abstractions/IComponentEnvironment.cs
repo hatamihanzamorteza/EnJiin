@@ -42,11 +42,15 @@ public sealed record ComponentStatus(
 public interface IComponentService
 {
     /// <summary>
-    /// Runs the full reconciliation for this build's requirements.
+    /// Runs the full reconciliation for this build's requirements that
+    /// apply to the selected database mode. Requirements conditioned on
+    /// the managed database are skipped entirely in external mode, so an
+    /// external server starts with zero components.
     /// </summary>
+    /// <param name="databaseMode">The database configuration selected in settings or policy.</param>
     /// <param name="cancellationToken">Cancels the reconciliation.</param>
-    /// <returns>The status of every required component.</returns>
-    Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(CancellationToken cancellationToken);
+    /// <returns>The status of every applicable required component.</returns>
+    Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(DatabaseMode databaseMode, CancellationToken cancellationToken);
 
     /// <summary>
     /// Lists every component in the managed store.

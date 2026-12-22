@@ -12,14 +12,24 @@ public class RequirementsManifestTests
     {
         const string json = """
         {
-          "schemaVersion": 1,
+          "schemaVersion": 2,
           "requirements": [
             {
               "id": "postgresql",
               "kind": "service",
               "range": ">=16.4 <18",
               "required": true,
-              "description": "The project database."
+              "condition": "managed-database",
+              "description": "The project database.",
+              "detect": {
+                "linux": {
+                  "executableName": "postgres",
+                  "pathCandidates": ["/usr/lib/postgresql/17/bin"],
+                  "versionArguments": ["--version"],
+                  "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+)"
+                }
+              },
+              "healthCheck": { "path": "bin/pg_ctl", "arguments": ["--version"] }
             }
           ]
         }
@@ -32,6 +42,46 @@ public class RequirementsManifestTests
         Assert.Equal(ComponentKind.Service, requirement.Kind);
         Assert.True(requirement.Required);
         Assert.True(requirement.Range.IsSatisfiedBy(ComponentVersion.Parse("17.0.0")));
+        Assert.Equal(ComponentCondition.ManagedDatabase, requirement.Condition);
+        Assert.True(requirement.Detect!.ContainsKey("linux"));
+        Assert.Equal("bin/pg_ctl", requirement.HealthCheck!.Path);
+    }
+
+    [Fact]
+    public void A_conditionless_requirement_is_always_applicable()
+    {
+        const string json = """
+        {
+          "schemaVersion": 2,
+          "requirements": [
+            { "id": "tool", "kind": "tool", "range": ">=1", "required": true }
+          ]
+        }
+        """;
+
+        var manifest = RequirementsManifest.Parse(json);
+
+        var requirement = Assert.Single(manifest.Requirements);
+        Assert.Equal(ComponentCondition.Always, requirement.Condition);
+        Assert.True(requirement.AppliesTo(managedDatabaseSelected: false));
+        Assert.True(requirement.AppliesTo(managedDatabaseSelected: true));
+    }
+
+    [Fact]
+    public void A_managed_database_requirement_applies_only_in_managed_mode()
+    {
+        var manifest = RequirementsManifest.Create(
+            new ComponentRequirement(
+                ComponentId.Parse("postgresql"),
+                ComponentKind.Service,
+                VersionRange.Parse(">=16.4"),
+                Required: true,
+                Description: "The project database.",
+                Condition: ComponentCondition.ManagedDatabase));
+
+        Assert.Empty(manifest.Applicable(managedDatabaseSelected: false));
+        var applicable = Assert.Single(manifest.Applicable(managedDatabaseSelected: true));
+        Assert.Equal("postgresql", applicable.Id.Value);
     }
 
     [Fact]
@@ -43,20 +93,32 @@ public class RequirementsManifestTests
                 ComponentKind.Service,
                 VersionRange.Parse(">=16.4 <18"),
                 Required: true,
-                Description: "The project database."));
+                Description: "The project database.",
+                Condition: ComponentCondition.ManagedDatabase,
+                Detect: new Dictionary<string, DetectRule>(StringComparer.Ordinal)
+                {
+                    ["linux"] = new DetectRule("postgres", ["/usr/lib/postgresql/17/bin"], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+)"),
+                },
+                HealthCheck: new HealthCheck("bin/pg_ctl", ["--version"])));
 
         var reparsed = RequirementsManifest.Parse(manifest.ToJson());
 
         Assert.Equal(manifest.Requirements[0].Id, reparsed.Requirements[0].Id);
         Assert.Equal(manifest.Requirements[0].Range, reparsed.Requirements[0].Range);
+        Assert.Equal(ComponentCondition.ManagedDatabase, reparsed.Requirements[0].Condition);
+        Assert.True(reparsed.Requirements[0].Detect!.ContainsKey("linux"));
+        Assert.Equal("bin/pg_ctl", reparsed.Requirements[0].HealthCheck!.Path);
     }
 
     [Theory]
-    [InlineData("""{"schemaVersion": 2, "requirements": []}""", "schema version")]
-    [InlineData("""{"schemaVersion": 1, "requirements": []}""", "declares no requirements")]
-    [InlineData("""{"schemaVersion": 1, "requirements": [{"id": "Postgres", "kind": "service", "range": ">=1"}]}""", "invalid")]
-    [InlineData("""{"schemaVersion": 1, "requirements": [{"id": "postgres", "kind": "spaceship", "range": ">=1"}]}""", "unknown kind")]
-    [InlineData("""{"schemaVersion": 1, "requirements": [{"id": "postgres", "kind": "service", "range": "banana"}]}""", "invalid range")]
+    [InlineData("""{"schemaVersion": 3, "requirements": []}""", "schema version")]
+    [InlineData("""{"schemaVersion": 2, "requirements": []}""", "declares no requirements")]
+    [InlineData("""{"schemaVersion": 2, "requirements": [{"id": "Postgres", "kind": "service", "range": ">=1"}]}""", "invalid")]
+    [InlineData("""{"schemaVersion": 2, "requirements": [{"id": "postgres", "kind": "spaceship", "range": ">=1"}]}""", "unknown kind")]
+    [InlineData("""{"schemaVersion": 2, "requirements": [{"id": "postgres", "kind": "service", "range": "banana"}]}""", "invalid range")]
+    [InlineData("""{"schemaVersion": 2, "requirements": [{"id": "postgres", "kind": "service", "range": ">=1", "condition": "sometimes"}]}""", "unknown condition")]
+    [InlineData("""{"schemaVersion": 2, "requirements": [{"id": "postgres", "kind": "service", "range": ">=1", "detect": {"amiga": {"executableName": "postgres", "versionArguments": ["--version"], "versionPattern": "x"}}}]}""", "unknown OS")]
+    [InlineData("""{"schemaVersion": 2, "requirements": [{"id": "postgres", "kind": "service", "range": ">=1", "healthCheck": {"path": "", "arguments": []}}]}""", "malformed health check")]
     public void Parse_rejects_invalid_manifests(string json, string expectedFragment)
     {
         var exception = Assert.Throws<InvalidManifestException>(() => RequirementsManifest.Parse(json));
@@ -68,7 +130,7 @@ public class RequirementsManifestTests
     {
         const string json = """
         {
-          "schemaVersion": 1,
+          "schemaVersion": 2,
           "requirements": [
             { "id": "postgres", "kind": "service", "range": ">=1" },
             { "id": "postgres", "kind": "service", "range": ">=2" }

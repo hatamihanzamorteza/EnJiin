@@ -31,6 +31,13 @@ public class ManagedPostgresProvisionerTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The path of a stub PostgreSQL tool, with the OS-appropriate
+    /// extension: the provisioner appends .exe on Windows, so the handler
+    /// keys must match it exactly.
+    /// </summary>
+    private string ToolPath(string name) => Path.Combine(_postgresPath, "bin", name + (OperatingSystem.IsWindows() ? ".exe" : string.Empty));
+
     private ResolvedComponent Postgres()
     {
         return new ResolvedComponent(
@@ -55,7 +62,7 @@ public class ManagedPostgresProvisionerTests : IDisposable
         var pgCtlArguments = new List<IReadOnlyList<string>>();
         var psqlArguments = new List<IReadOnlyList<string>>();
 
-        _runner.On(Path.Combine(_postgresPath, "bin", "initdb"), args =>
+        _runner.On(ToolPath("initdb"), args =>
         {
             initdbArguments.Add(args);
             // The real initdb creates the data directory itself.
@@ -63,12 +70,12 @@ public class ManagedPostgresProvisionerTests : IDisposable
             File.WriteAllText(Path.Combine(_root, "database", "cluster", "PG_VERSION"), "17");
             return new ProcessResult(0, "initializing cluster", string.Empty, false);
         });
-        _runner.On(Path.Combine(_postgresPath, "bin", "pg_ctl"), args =>
+        _runner.On(ToolPath("pg_ctl"), args =>
         {
             pgCtlArguments.Add(args);
             return new ProcessResult(0, "server started", string.Empty, false);
         });
-        _runner.On(Path.Combine(_postgresPath, "bin", "psql"), args =>
+        _runner.On(ToolPath("psql"), args =>
         {
             psqlArguments.Add(args);
             // Role probe: first call says absent.
@@ -119,14 +126,14 @@ public class ManagedPostgresProvisionerTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_root, "database", "cluster"));
         File.WriteAllText(Path.Combine(_root, "database", "cluster", "PG_VERSION"), "17");
 
-        var initdb = Path.Combine(_postgresPath, "bin", "initdb");
+        var initdb = ToolPath("initdb");
         _runner.On(initdb, _ => new ProcessResult(0, string.Empty, string.Empty, false));
-        _runner.On(Path.Combine(_postgresPath, "bin", "pg_ctl"), _ => new ProcessResult(0, "server started", string.Empty, false));
-        _runner.On(Path.Combine(_postgresPath, "bin", "psql"), _ => new ProcessResult(0, " 1", string.Empty, false));
+        _runner.On(ToolPath("pg_ctl"), _ => new ProcessResult(0, "server started", string.Empty, false));
+        _runner.On(ToolPath("psql"), _ => new ProcessResult(0, " 1", string.Empty, false));
 
         await NewProvisioner().ProvisionAsync(CancellationToken.None);
 
-        Assert.DoesNotContain(initdb, _runner.Runs);
+        Assert.DoesNotContain(ToolPath("initdb"), _runner.Runs);
     }
 
     [Fact]
@@ -158,8 +165,8 @@ public class ManagedPostgresProvisionerTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_root, "database", "cluster"));
         File.WriteAllText(Path.Combine(_root, "database", "cluster", "PG_VERSION"), "17");
 
-        _runner.On(Path.Combine(_postgresPath, "bin", "pg_ctl"), _ => new ProcessResult(1, string.Empty, "could not bind", false));
-        _runner.On(Path.Combine(_postgresPath, "bin", "psql"), _ => new ProcessResult(1, string.Empty, string.Empty, false));
+        _runner.On(ToolPath("pg_ctl"), _ => new ProcessResult(1, string.Empty, "could not bind", false));
+        _runner.On(ToolPath("psql"), _ => new ProcessResult(1, string.Empty, string.Empty, false));
 
         var exception = await Assert.ThrowsAsync<ProvisioningException>(
             () => NewProvisioner().ProvisionAsync(CancellationToken.None));
@@ -174,7 +181,7 @@ public class ManagedPostgresProvisionerTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_root, "database", "cluster"));
         File.WriteAllText(Path.Combine(_root, "database", "cluster", "PG_VERSION"), "17");
 
-        var pgCtl = Path.Combine(_postgresPath, "bin", "pg_ctl");
+        var pgCtl = ToolPath("pg_ctl");
         var stops = new List<IReadOnlyList<string>>();
         _runner.On(pgCtl, args =>
         {
@@ -186,7 +193,7 @@ public class ManagedPostgresProvisionerTests : IDisposable
             stops.Add(args);
             return new ProcessResult(0, "server stopped", string.Empty, false);
         });
-        _runner.On(Path.Combine(_postgresPath, "bin", "psql"), _ => new ProcessResult(0, " 1", string.Empty, false));
+        _runner.On(ToolPath("psql"), _ => new ProcessResult(0, " 1", string.Empty, false));
 
         var provisioner = NewProvisioner();
         await provisioner.ProvisionAsync(CancellationToken.None);

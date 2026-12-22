@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using GameStudio.Components.Acquisition;
 using GameStudio.Components.Catalog;
 using GameStudio.Components.Manifest;
 using GameStudio.Components.Model;
@@ -53,7 +52,7 @@ public interface ISystemComponentDetector
     /// Detects an installed component.
     /// </summary>
     /// <param name="id">The component identifier, for error messages.</param>
-    /// <param name="rule">The detection rule from the catalog.</param>
+    /// <param name="rule">The detection rule from the requirements manifest.</param>
     /// <param name="range">The versions the application accepts.</param>
     /// <param name="customDirectory">A user-chosen directory probed before the system locations.</param>
     /// <returns>The detected version and its directory, or null.</returns>
@@ -198,7 +197,10 @@ public sealed class SystemComponentDetector : ISystemComponentDetector
 /// precedence order: machine-policy pin, then the user-chosen path, then
 /// the managed store, then system discovery. Only when all four miss
 /// does the caller need to acquire. The resolver is pure logic over its
-/// inputs; every precedence combination is unit-testable.
+/// inputs; every precedence combination is unit-testable. Detection rules
+/// come from the requirement itself (the embedded manifest), so
+/// resolution works offline, before any catalog exists; the catalog is
+/// consulted only when something must be downloaded.
 /// </summary>
 public sealed class ComponentResolver
 {
@@ -219,14 +221,12 @@ public sealed class ComponentResolver
     /// <summary>
     /// Resolves one requirement without downloading anything.
     /// </summary>
-    /// <param name="requirement">The requirement from the manifest.</param>
-    /// <param name="catalogEntry">The matching catalog entry, used for its detection rules.</param>
+    /// <param name="requirement">The requirement from the manifest, including its detection rules.</param>
     /// <param name="policy">The machine policy.</param>
     /// <param name="userPaths">User-chosen component directories by id.</param>
     /// <returns>The resolved component, or null when it must be acquired.</returns>
     public ResolvedComponent? Resolve(
         ComponentRequirement requirement,
-        CatalogEntry? catalogEntry,
         MachinePolicy policy,
         IReadOnlyDictionary<string, string>? userPaths)
     {
@@ -237,7 +237,7 @@ public sealed class ComponentResolver
             && pins.TryGetValue(requirement.Id.Value, out var pinnedText)
             && ComponentVersion.TryParse(pinnedText, out var pinnedVersion))
         {
-            var pinned = ResolveExact(requirement, catalogEntry, pinnedVersion);
+            var pinned = ResolveExact(requirement, pinnedVersion);
             if (pinned is not null)
             {
                 return pinned with { Note = $"Pinned to {pinnedVersion} by machine policy. {pinned.Note}" };
@@ -253,7 +253,7 @@ public sealed class ComponentResolver
             && userPaths.TryGetValue(requirement.Id.Value, out var userPath)
             && !string.IsNullOrWhiteSpace(userPath))
         {
-            var external = ResolveExternal(requirement, catalogEntry, userPath);
+            var external = ResolveExternal(requirement, userPath);
             if (external is not null)
             {
                 return external;
@@ -277,7 +277,7 @@ public sealed class ComponentResolver
         }
 
         // 4. System discovery.
-        return ResolveExternal(requirement, catalogEntry, null);
+        return ResolveExternal(requirement, null);
     }
 
     /// <summary>
@@ -314,7 +314,8 @@ public sealed class ComponentResolver
     /// <summary>
     /// Picks the artefact for the current platform: exact runtime
     /// identifier first, then any artefact of the same OS and CPU
-    /// architecture.
+    /// architecture (so a <c>linux-x64</c> artefact also serves a
+    /// <c>linux-musl-x64</c> machine).
     /// </summary>
     /// <param name="artefacts">The available artefacts.</param>
     /// <returns>The best matching artefact, or null.</returns>
@@ -340,7 +341,6 @@ public sealed class ComponentResolver
 
     private ResolvedComponent? ResolveExact(
         ComponentRequirement requirement,
-        CatalogEntry? catalogEntry,
         ComponentVersion version)
     {
         var stored = _store.Find(requirement.Id, version);
@@ -355,15 +355,14 @@ public sealed class ComponentResolver
                 "Managed store, pinned version.");
         }
 
-        return ResolveExternalAtVersion(requirement, catalogEntry, version, null);
+        return ResolveExternalAtVersion(requirement, version, null);
     }
 
     private ResolvedComponent? ResolveExternal(
         ComponentRequirement requirement,
-        CatalogEntry? catalogEntry,
         string? customDirectory)
     {
-        var rule = GetDetectRule(catalogEntry);
+        var rule = GetDetectRule(requirement);
         if (rule is null)
         {
             return null;
@@ -383,11 +382,10 @@ public sealed class ComponentResolver
 
     private ResolvedComponent? ResolveExternalAtVersion(
         ComponentRequirement requirement,
-        CatalogEntry? catalogEntry,
         ComponentVersion version,
         string? customDirectory)
     {
-        var rule = GetDetectRule(catalogEntry);
+        var rule = GetDetectRule(requirement);
         if (rule is null)
         {
             return null;
@@ -406,20 +404,26 @@ public sealed class ComponentResolver
                 "Discovered on the system, pinned version.");
     }
 
-    private static DetectRule? GetDetectRule(CatalogEntry? catalogEntry)
+    /// <summary>
+    /// The requirement's detection rule for the running operating system,
+    /// from the embedded manifest.
+    /// </summary>
+    /// <param name="requirement">The requirement.</param>
+    /// <returns>The rule, or null when the manifest declares none for this OS.</returns>
+    internal static DetectRule? GetDetectRule(ComponentRequirement requirement)
     {
-        if (catalogEntry is null)
-        {
-            return null;
-        }
-
         var key = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "osx" : "linux";
-        return catalogEntry.Versions.FirstOrDefault()?.Detect.GetValueOrDefault(key);
+        return requirement.Detect?.GetValueOrDefault(key);
     }
 
     private static (string Os, string Arch) SplitRid(string rid)
     {
-        var parts = rid.Split('-', 2);
-        return parts.Length == 2 ? (parts[0], parts[1]) : (parts[0], string.Empty);
+        // Runtime identifiers are os[-qualifier]*-arch, for example
+        // linux-musl-x64 or win-x64: the first segment is the OS, the
+        // last is the architecture.
+        var parts = rid.Split('-');
+        var os = parts.Length > 0 ? parts[0] : rid;
+        var arch = parts.Length > 1 ? parts[^1] : string.Empty;
+        return (os, arch);
     }
 }

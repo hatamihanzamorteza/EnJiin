@@ -1,11 +1,12 @@
 # Phase 2 Progress Log
 
-Branch `phase2/installable-app`. Each entry is a pushed commit with its
-build and test evidence. The plan and acceptance criteria live in the
-phase-two brief; this file records what is actually done, so the next
-session can resume without archaeology.
+Branch `phase2/installable-app`. Each entry records what is actually
+done and what evidence exists. "Verified" means GitHub Actions green on
+windows-latest, ubuntu-latest AND macos-latest for the named commit;
+anything less is stated plainly. The plan and acceptance criteria live
+in the phase-two brief.
 
-## Phase A - baseline, versioning, architecture tests, CI - DONE
+## Phase A - baseline, versioning, architecture tests, CI
 
 Commits `15d6b21`, `baad495`, tag `v0.1.0` on the Phase 1 baseline.
 
@@ -21,7 +22,7 @@ Commits `15d6b21`, `baad495`, tag `v0.1.0` on the Phase 1 baseline.
   pinned to commit SHAs. `codeql.yml` and `dependabot.yml` included.
 - ADRs 0001 (versioning) and 0002 (architecture tests).
 
-## Phase B - platform, startup pipeline, guarded migrations - DONE
+## Phase B - platform, startup pipeline, guarded migrations
 
 Commit `8548dfc` (verified on the branch tip: builds clean, tests
 green).
@@ -41,38 +42,107 @@ green).
   appsettings.Development.json only); external connection string in
   the OS secret store.
 
-## Phase C - component subsystem and managed database - DONE
+## Phase C - component subsystem and managed database
 
-Commits `1afe799`, `c499381`, `675bd1b`.
+Commits `1afe799`, `c499381`, `675bd1b`. **Not verified on CI: the tip
+`f3c9c5c` was red on windows-latest and macos-latest** (Test step: 8
+Windows failures, 5 macOS failures; ubuntu passed; build, format and
+vulnerable-package gates passed), and the CodeQL workflow failed on
+every completed run ("Resource not accessible by integration" at the
+analyze step: code scanning is unavailable for a private repository
+without GitHub Advanced Security). Local results (424/424 on Linux)
+never counted as verification. Correction of an earlier claim in this
+file: **system discovery did not work without a catalog** - the detect
+rules lived only inside the downloaded catalog, `GetDetectRule`
+returned null without one, and there was no catalog to download.
+
+What Phase C actually built (unit-tested on Linux, cross-OS behaviour
+fixed in C-fix):
 
 - `GameStudio.Components` (Platform + BCL only): semver model with
-  ranges (zero-padded bounds, upper bounds exclude the bound's own
-  pre-releases), requirements manifest, published catalog with schema
+  ranges, requirements manifest, published catalog with schema
   validation, managed store (`<id>/<version>` layout, atomic index,
   GC keeping referenced + newest two), acquirer (resumable range
   downloads, retry with backoff and jitter, mirror failover, stall
   watchdog, SHA-256 hard-fail, traversal-safe zip/tar.gz, staging plus
-  atomic rename behind a cross-process lock, offline import; failed
-  installs keep the partial download so restarts resume), resolver
-  with fixed precedence (policy pin > user path > managed store >
-  system discovery; probe execution doubles as the architecture
-  check), per-platform artefact selection by RID.
-- Tests: 93 component tests including downloads against a real local
-  HTTP server (resume, hash mismatch, mirror failover, retry, lock
-  contention, crash residue, traversal).
+  atomic rename behind a cross-process lock, offline import), resolver
+  with fixed precedence and per-platform artefact selection.
+- Tests including downloads against a real local HTTP server (resume,
+  hash mismatch, mirror failover, retry, lock contention, crash
+  residue, traversal).
 - Application ports `IComponentService`, `IAppEnvironment`,
-  `IDatabaseProvisioner`; `ComponentService` adapter reconciling with
-  health checks and GC; Ed25519 catalog verification via BouncyCastle
-  adapter (ADR 0003) with round-trip tests; offline signer tool
-  `tools/GameStudio.CatalogSigner` (keygen, sign with fail-closed
-  self-verification).
+  `IDatabaseProvisioner`; Ed25519 catalog verification via
+  BouncyCastle adapter (ADR 0003) with round-trip tests; offline
+  signer tool `tools/GameStudio.CatalogSigner`.
 - `ManagedPostgresProvisioner` (ADR 0004): private cluster, loopback,
-  random port, SCRAM, passwords via secret store and child
-  environment. Desktop startup runs real reconciliation from the
-  embedded manifest; managed mode provisions, validates and stops the
-  cluster on exit.
+  random port, SCRAM, passwords via secret store.
 
-Branch tip: **424/424 tests green, 0 warnings, format clean.**
+Also corrected from the earlier entry: the "actionable failure dialog"
+of Phase B was a dead end - it told users to open a Settings window
+that no longer existed once the process exited.
+
+## Phase C-fix - review findings on tip f3c9c5c
+
+Commit (this one). Closes the review findings of section 1 of the
+brief. Local evidence: 446/446 green on Linux, 0 errors, format clean.
+CI verification pending the run for this commit (the run URLs land in
+the next revision of this file once green; if red, the next entry
+records what failed).
+
+1. **Cross-OS test failures fixed at the root, not skipped:**
+   - Resolver tests built catalogs with a `linux`-only detect rule key
+     and a `linux-x64`-only artefact; the product looks up the
+     current OS key and runtime identifier, so Windows and macOS
+     never matched. Test data now covers all OSes and the running
+     platform.
+   - `ManagedPostgresProvisionerTests` registered process handlers
+     for `initdb`/`pg_ctl`/`psql` without the Windows `.exe`
+     extension the provisioner appends; handlers now use the
+     OS-appropriate name.
+   - `SafeDatabaseMigratorTests` leaked open SQLite connections and
+     left pooled handles holding the database file, which Windows
+     locks; the fixture now disables pooling for these guard tests
+     and closes every connection before cleanup.
+   - The single-instance wake-up file was a no-op on Windows (the
+     signal method returned early), so its test failed; the signal is
+     now cross-platform (the mutex still decides ownership on
+     Windows).
+   - CI now prints failing test names (console logger) and uploads
+     TRX files on failure.
+2. **CodeQL:** the workflow runs only when the repository is public
+   (code scanning needs Advanced Security on a private repo; the
+   failure was "Resource not accessible by integration" at upload).
+   The action is pinned to the current normal release (v4.39.7,
+   commit `536ab0cf...`), not a bundle tag. While the repo is private
+   the job reports skipped, never red.
+3. **The app can now start in every mode** (ADR 0005):
+   - PostgreSQL is required only in managed database mode, expressed
+     declaratively as a condition on the manifest requirement;
+     external mode reconciles zero components and never even loads
+     the catalog.
+   - Detect rules, probe arguments and health checks moved into the
+     embedded manifest (schema 2), so discovery and reuse work
+     offline and before any catalog exists. The catalog only adds
+     artefacts (URLs, mirrors, SHA-256, size).
+   - User-chosen component paths persist in the settings file, and
+     machine policy can force its own; both flow into
+     `ComponentService` (policy wins).
+   - New tests: fake PostgreSQL on the PATH is discovered and used
+     with no catalog; external mode starts with zero components;
+     managed mode with nothing found and no catalog produces a
+     recoverable state, not a crash.
+4. **No more dead end:** the startup failure window has a recovery
+   panel - switch the database mode, enter an external connection
+   string (saved to the secret store, never the settings file) or
+   point at an existing PostgreSQL directory - and rerun the
+   pipeline without re-acquiring the single-instance slot, storage
+   roots or file log. All step messages now name these options
+   instead of "Open Settings".
+5. Also fixed: `SelectArtefact`'s same-OS fallback could never match
+   (it compared the wrong segments); it now compares OS and
+   architecture, so a `linux-x64` artefact also serves a
+   `linux-musl-x64` machine. Health checks resolve the Windows
+   `.exe` extension for component-relative paths.
 
 ## Phase D - installer, updater, release pipelines - NOT STARTED
 
@@ -91,35 +161,44 @@ Outstanding work, in order:
    the placeholder catalog public key and on unverified catalog
    entries.
 3. `nightly.yml` with retention cleanup.
-4. `tools/FakeFeed` and the end-to-end scenarios against it
+4. `tools/GameStudio.CatalogBuilder` (sources file, downloads,
+   hashes, merges with the manifest, writes the catalog) and the
+   signed catalog upload.
+5. `tools/FakeFeed` and the end-to-end scenarios against it
    (install, first run, update check, update apply, rollback, offline,
    broken feed).
 
 ## Phase E - first-run wizard, settings, documentation - PARTIALLY DONE
 
 - Settings already carry storage/updates/database settings fields from
-  Phase B; the first-run wizard (Welcome, Storage, Components,
-  Provisioning, Done), the Settings pages for
+  Phase B; the recovery panel of C-fix is the seed of the first-run
+  wizard. Outstanding: the wizard itself (Welcome, Storage,
+  Components, Provisioning, Done), the Settings pages for
   Storage/Updates/Database/Diagnostics, and the CLI subcommands
   (`components list|verify|install|import|gc`, `diagnose`,
-  `--first-run --accept-defaults`) are outstanding.
+  `--first-run --accept-defaults`).
 - Documentation outstanding: README Install/Develop split,
   `docs/deployment.md`, `docs/release-runbook.md`,
   `docs/it-admin-guide.md`, `docs/security/supply-chain.md`,
-  `docs/qa/phase2-e2e.md`, `CHANGELOG.md`. ADRs 0001-0004 exist; the
-  brief also asks for ADRs on installer technology, runtime strategy
-  (framework-dependent vs self-contained per OS), dependency
-  resolution, update feed/channels and the directory model - write
-  them when those decisions are implemented, not before.
+  `docs/qa/phase2-e2e.md`, `docs/go-public-checklist.md`,
+  `CHANGELOG.md`. ADRs 0001-0005 exist; the brief also asks for ADRs
+  on installer technology, runtime strategy (framework-dependent vs
+  self-contained per OS), update feed/channels and the directory
+  model - write them when those decisions are implemented, not
+  before.
 
 ## Known placeholders (fail-closed, by design)
 
 - `ProductInfo.CatalogPublicKey` is an all-zero placeholder: catalog
   downloads are rejected until the owner generates a key pair with
   `tools/GameStudio.CatalogSigner` and embeds the real public key.
-- The component catalog source (`ENJIIN_COMPONENT_CATALOG_URL`) has no
-  default URL; machines without it resolve components from the store,
-  user paths and system discovery only. The release runbook must
-  define the real feed before any release.
+- The component catalog source (`ENJIIN_COMPONENT_CATALOG_URL` or the
+  machine policy) has no default URL; machines without it resolve
+  components from the store, user paths and system discovery only.
+  The release runbook must define the real feed before any release.
 - No release artifacts exist yet (Phase D); `v0.1.0` is a source tag,
   not a downloadable build.
+- The primary instance does not yet poll the wake-up file to bring its
+  window to the front when a second instance starts; the signal is
+  written and consumed by tests, the UI wiring comes with Phase D's
+  Velopack activation handling.

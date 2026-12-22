@@ -20,6 +20,15 @@ jobs:
     name: analyze (csharp)
     runs-on: ubuntu-latest
 
+    # Code scanning needs GitHub Advanced Security on private repositories,
+    # and this repository is private for now. The analysis step fails at
+    # upload time with "Resource not accessible by integration" whenever it
+    # runs on a private repo without GHAS. Run only once the repository is
+    # public (the owner plans to flip it); the workflow needs no change
+    # then. Nothing is red in the meantime: the job reports skipped, not
+    # failed.
+    if: github.event.repository.private == false
+
     steps:
       - name: Checkout (full history for MinVer)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,7 +42,7 @@ jobs:
           global-json-file: global.json
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@85fbd84f16fa50e45d9220231f4d97196476e3bf # codeql-bundle-v2.27.7
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: csharp
 
@@ -43,6 +52,6 @@ jobs:
           dotnet build EnJiin.slnx -c Release --no-restore
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@85fbd84f16fa50e45d9220231f4d97196476e3bf # codeql-bundle-v2.27.7
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: '/language:csharp'

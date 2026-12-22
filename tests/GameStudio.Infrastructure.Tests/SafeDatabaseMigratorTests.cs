@@ -23,10 +23,16 @@ public sealed class SafeDatabaseMigratorTests : IDisposable
     private readonly string _backupDirectory =
         Path.Combine(Path.GetTempPath(), "enjiin-tests", Guid.NewGuid().ToString("N"));
 
+    private readonly List<SqliteConnection> _connections = [];
+
     private GameStudioDbContext CreateContext()
     {
-        var connection = new SqliteConnection($"DataSource={_databasePath}");
+        // Pooling off: on Windows a pooled connection keeps the database
+        // file open after dispose, which would lock the file for the
+        // cleanup below. These guard tests gain nothing from pooling.
+        var connection = new SqliteConnection($"DataSource={_databasePath};Pooling=False");
         connection.Open();
+        _connections.Add(connection);
         return new GameStudioDbContext(
             new DbContextOptionsBuilder<GameStudioDbContext>()
                 .UseSqlite(connection)
@@ -35,7 +41,7 @@ public sealed class SafeDatabaseMigratorTests : IDisposable
 
     private void StampHistory(params string[] migrationIds)
     {
-        using var connection = new SqliteConnection($"DataSource={_databasePath}");
+        using var connection = new SqliteConnection($"DataSource={_databasePath};Pooling=False");
         connection.Open();
         using var create = connection.CreateCommand();
         create.CommandText = """
@@ -133,6 +139,16 @@ public sealed class SafeDatabaseMigratorTests : IDisposable
 
     public void Dispose()
     {
+        // The contexts are disposed per test; the connections they wrap
+        // are owned here and closed before the file cleanup, so the
+        // deletion cannot hit a Windows file lock.
+        foreach (var connection in _connections)
+        {
+            connection.Dispose();
+        }
+
+        _connections.Clear();
+
         if (File.Exists(_databasePath))
         {
             File.Delete(_databasePath);

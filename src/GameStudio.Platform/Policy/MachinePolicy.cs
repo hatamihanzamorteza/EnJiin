@@ -16,12 +16,14 @@ namespace GameStudio.Platform.Policy;
 /// <param name="UpdateChannel">Forces the update channel: stable, beta or nightly.</param>
 /// <param name="UpdateFeedUrl">Overrides the update feed URL.</param>
 /// <param name="ComponentMirrorUrl">Overrides the component download mirror.</param>
+/// <param name="ComponentCatalogUrl">Overrides the component catalog URL.</param>
 /// <param name="ProxyUrl">Sets an outbound HTTP proxy for downloads and update checks.</param>
 /// <param name="Offline">When true, no network access is attempted at all.</param>
 /// <param name="StateRoot">Pins the state root.</param>
 /// <param name="ComponentsRoot">Pins the component store root.</param>
 /// <param name="WorkspaceRoot">Pins the workspace root.</param>
 /// <param name="PinnedComponents">Maps a component id to an exact required version.</param>
+/// <param name="ComponentPaths">Maps a component id to a directory to use instead of discovery, outranking the user's settings.</param>
 public sealed record MachinePolicy(
     int? SchemaVersion,
     string? UpdateMode,
@@ -33,7 +35,9 @@ public sealed record MachinePolicy(
     string? StateRoot,
     string? ComponentsRoot,
     string? WorkspaceRoot,
-    IReadOnlyDictionary<string, string>? PinnedComponents)
+    IReadOnlyDictionary<string, string>? PinnedComponents,
+    string? ComponentCatalogUrl = null,
+    IReadOnlyDictionary<string, string>? ComponentPaths = null)
 {
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {

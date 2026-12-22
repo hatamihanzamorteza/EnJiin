@@ -73,25 +73,38 @@ public sealed class ComponentService : IComponentService
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(DatabaseMode databaseMode, CancellationToken cancellationToken)
     {
-        var statuses = new List<ComponentStatus>(_manifest.Requirements.Count);
+        var managedDatabaseSelected = databaseMode == DatabaseMode.Managed;
+        var requirements = _manifest.Applicable(managedDatabaseSelected);
+        var statuses = new List<ComponentStatus>(requirements.Count);
         var referenced = new List<(ComponentId Id, ComponentVersion Version)>();
 
-        ComponentCatalog? catalog = await LoadCatalogAsync(cancellationToken);
+        // The catalog is loaded lazily: a run whose requirements all
+        // resolve locally, or that has no applicable requirements at all
+        // (external database mode), never touches the network.
+        ComponentCatalog? catalog = null;
+        var catalogLoaded = false;
+
         var acquirer = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options with { MirrorOverride = _policy.ComponentMirrorUrl });
         var detector = new SystemComponentDetector(_processRunner);
         var resolver = new ComponentResolver(_store, detector);
 
-        foreach (var requirement in _manifest.Requirements)
+        foreach (var requirement in requirements)
         {
-            var resolved = resolver.Resolve(requirement, catalog?.Find(requirement.Id), _policy, _userPaths);
+            var resolved = resolver.Resolve(requirement, _policy, _userPaths);
 
             if (resolved is not null)
             {
                 referenced.Add((resolved.Id, resolved.Version));
                 statuses.Add(ToStatus(resolved, requirement.Required));
                 continue;
+            }
+
+            if (!catalogLoaded)
+            {
+                catalog = await LoadCatalogAsync(cancellationToken);
+                catalogLoaded = true;
             }
 
             var acquired = await AcquireAsync(acquirer, catalog, requirement, cancellationToken);
@@ -151,12 +164,9 @@ public sealed class ComponentService : IComponentService
             return Unusable(requirement, install.Message ?? $"Installing '{requirement.Id}' {version} failed.");
         }
 
-        var healthy = entry.Versions
-            .FirstOrDefault(candidate => candidate.Version == version)?.HealthCheck;
-        if (healthy is not null && install.InstallPath is not null)
+        if (requirement.HealthCheck is { } healthy && install.InstallPath is not null)
         {
-            var acquirerForHealth = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options);
-            var passed = await acquirerForHealth.RunHealthCheckAsync(install.InstallPath, healthy);
+            var passed = await acquirer.RunHealthCheckAsync(install.InstallPath, healthy);
             if (!passed)
             {
                 return Unusable(requirement,
@@ -203,9 +213,8 @@ public sealed class ComponentService : IComponentService
         }
 
         var newest = installed[0];
-        var catalog = await LoadCatalogAsync(CancellationToken.None);
-        var entry = catalog?.Find(componentId);
-        var healthCheck = entry?.Versions.FirstOrDefault(version => version.Version == newest.Version)?.HealthCheck;
+        var requirement = _manifest.Find(componentId);
+        var healthCheck = requirement?.HealthCheck;
         if (healthCheck is null)
         {
             return Directory.Exists(_store.GetInstallDirectory(componentId, newest.Version));
@@ -247,6 +256,9 @@ public sealed class ComponentService : IComponentService
     /// <inheritdoc />
     public int CollectGarbage()
     {
+        // All declared requirements participate, including conditional
+        // ones: a version that is currently unused because the user runs
+        // an external server must survive a switch back to managed mode.
         var referenced = _manifest.Requirements
             .SelectMany(requirement => _store.FindAll(requirement.Id)
                 .Where(entry => requirement.Range.IsSatisfiedBy(entry.Version))
