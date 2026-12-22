@@ -307,24 +307,56 @@ below). CI status: recorded after the run.
   Windows/macOS pack jobs run the identical scripts on their runners in
   the dry run.
 
-## Phase E - first-run wizard, settings, documentation - PARTIALLY DONE
+## Phase E - CLI, documentation, go-public readiness
 
-- Settings already carry storage/updates/database settings fields from
-  Phase B; the recovery panel of C-fix is the seed of the first-run
-  wizard. Outstanding: the wizard itself (Welcome, Storage,
-  Components, Provisioning, Done), the Settings pages for
-  Storage/Updates/Database/Diagnostics, and the CLI subcommands
-  (`components list|verify|install|import|gc`, `diagnose`,
-  `--first-run --accept-defaults`).
-- Documentation outstanding: README Install/Develop split,
-  `docs/deployment.md`, `docs/release-runbook.md`,
-  `docs/it-admin-guide.md`, `docs/security/supply-chain.md`,
-  `docs/qa/phase2-e2e.md`, `docs/go-public-checklist.md`,
-  `CHANGELOG.md`. ADRs 0001-0005 exist; the brief also asks for ADRs
-  on installer technology, runtime strategy (framework-dependent vs
-  self-contained per OS), update feed/channels and the directory
-  model - write them when those decisions are implemented, not
-  before.
+### E3 + E5 + E4 - CLI, secret scanning, documentation
+
+Commit (this one). Local evidence before pushing: 513/513 green
+(503 + 10 new CLI/verifier tests), format gate clean.
+
+- **E3 CLI**: the same executable answers `components
+  list|verify|install|import|gc` and `diagnose` headlessly, built on
+  the production services (embedded manifest, machine policy,
+  registry-aware discovery, signed catalog). Run modifiers:
+  `--first-run --accept-defaults` writes first-run defaults without
+  interaction; `--offline` forces the session offline. A separate fix:
+  the Ed25519 verifier now treats an unparseable key (the all-zero
+  placeholder) as fail-closed "no catalog" instead of throwing at
+  construction - the documented quiet state, not a startup crash.
+- **E5 go-public**: gitleaks added to the CI gates (pinned
+  gitleaks-action v8.30.1); `docs/go-public-checklist.md` records the
+  LICENCE decision (public source is not open source; options laid
+  out for the owner), the branch-protection recommendations, and the
+  one-time owner setup. SECURITY.md (private reporting) existed.
+  A pattern scan of all history found no tokens or private keys;
+  commit emails remain GitHub noreply addresses.
+- **E4 documentation**: README split into Install/Develop sections;
+  `docs/deployment.md` (where data lives, first run, CLI, restricted
+  networks); `docs/release-runbook.md` (assets, channels, the
+  one-time owner setup, local packing); `docs/it-admin-guide.md`
+  (policy file with a worked locked-down example); 
+  `docs/security/supply-chain.md` (the three trust chains, build
+  integrity, stated limitations); `docs/go-public-checklist.md`;
+  `CHANGELOG.md`; `docs/qa/phase2-e2e.md` extended with the FakeFeed
+  scripted scenarios and their automated counterparts;
+  `docs/architecture.md` (installation/updates/components section),
+  `docs/getting-started.md` (developer view; docker compose path
+  unchanged), `docs/future_ai_architecture.md` (component kinds
+  runtime|service|tool|model|data). ADRs 0001-0009 now cover
+  versioning, architecture tests, catalog signatures, PostgreSQL
+  modes, conditional requirements, the location contract, Velopack,
+  the runtime strategy, and the update feed/channels.
+- **E1/E2, stated plainly**: the interactive first-run wizard
+  (Welcome -> Storage -> Components -> Database -> Provisioning) and
+  the full Settings pages (Storage table, Updates, Database, About,
+  Diagnostics) are **not built**. What exists and is tested: the
+  first-run default path (`--first-run --accept-defaults`, defaults
+  recorded headlessly), the startup recovery window (switch database
+  mode, external connection string, existing PostgreSQL directory -
+  the no-dead-end flow), the update banner, and settings persistence
+  with mode/channel/theme. The wizard and settings pages remain the
+  largest outstanding UI work; the ADRs and ports they need are in
+  place.
 
 ## Known placeholders (fail-closed, by design)
 

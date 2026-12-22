@@ -93,3 +93,8 @@ jobs:
             echo "::error::Vulnerable packages detected - see log above."
             exit 1
           fi
+
+      - name: Secret scanning (gitleaks)
+        uses: gitleaks/gitleaks-action@83d9cd684c87d95d656c1458ef04895a7f1cbd8e # v8.30.1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

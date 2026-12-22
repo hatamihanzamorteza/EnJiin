@@ -66,23 +66,59 @@ After M2, while EnJiin runs, verify the machine's own PostgreSQL service
 exists under the PostgreSQL install root. The managed cluster lives
 under EnJiin's state root only.
 
-## Scenario backlog (Phase D/E will automate or script these)
+## Scripted scenarios (FakeFeed)
 
-1. Install v0.1.0 on a clean machine; first run provisions into the
-   chosen folder; record file hashes and timestamps.
-2. Publish v0.1.1 (code change only); launch v0.1.0; it updates;
-   component files byte-identical, zero component downloads, database
-   data intact.
-3. Publish v0.2.0 requiring a newer component minor; update; only that
-   component downloads side by side; the old one survives until garbage
-   collection.
-4. Pre-installed PostgreSQL and .NET are found and reused to a running
-   database: nothing downloaded, nothing modified.
-5. External-database mode with zero components (docker compose path).
-6. Failure cases: corrupt download, network drop mid-download, mirror
-   failover, broken or unreachable feed (404/403), two instances at
-   once, read-only target, low disk space, spaces and non-ASCII paths.
-7. A newer database schema with an older app refuses to start with a
-   clear message.
-8. Uninstall keeps the workspace and components unless the user opts to
-   remove them.
+The automated coverage below runs in CI on every push (real HTTP, real
+downloads, real signature checks). The remaining scenarios are scripted
+here for a human with a desktop session; FakeFeed serves the same
+shapes a production release does.
+
+Start a feed:
+```bash
+dotnet run --project tools/GameStudio.FakeFeed -- --root ./feed --port 8756
+# feed/ contains releases.linux.json / releases.win.json, *.nupkg,
+# Setup files (from scripts/release/pack-*.sh), component-catalog.json
+# (+ .sig), and the component archives.
+```
+
+Automated today (test names):
+
+- **Signed catalog installs and health-checks a component** and a
+  second reconciliation downloads nothing
+  (`ComponentFeedEndToEndTests.A_signed_catalog_installs_and_health_checks_the_component`)
+  - scenario 1's provisioning mechanics and scenario 3's
+    "only what is missing is downloaded".
+- **A tampered catalog is rejected as if absent**
+  (`A_tampered_catalog_is_rejected_as_if_absent`) - scenario 6's
+  corrupt feed.
+- **A 404 feed is a quiet recoverable state**
+  (`A_404_feed_is_a_quiet_recoverable_state`) - scenario 6's broken
+  feed, the exact private-repository state.
+- Download resume, hash mismatch, mirror failover, kill-mid-install,
+  garbage collection (`DownloadAndInstallTests`, `StoreTests`).
+- Two instances at once (`ActivationSignalPollerTests`,
+  `SingleInstanceGuardTests`).
+- The migration guard (`SafeDatabaseMigratorTests`) - scenario 7's
+  newer-database refusal.
+
+Manual / scripted with a desktop session (each maps to a numbered
+scenario):
+
+1. Pack two versions (`pack-*.sh`) into one feed dir (vpk builds the
+   delta automatically), install v1 from the Setup, hash the component
+   store and state root, launch - it updates within 20s + downloads;
+   verify with `EnJiin diagnose` that the component store is
+   byte-identical (scenario 2) and the database data is intact.
+2. Bump the manifest's required component minor and pack v3: after the
+   update only the new component version downloads side by side;
+   `EnJiin components gc` removes the old one (scenario 3).
+3. Install the official PostgreSQL (and confirm the .NET runtime is
+   present) before the first run: `EnJiin diagnose` shows `External`
+   reuse and the store stays empty (scenario 4).
+4. External mode against `docker compose up -d`: zero components
+   (scenario 5).
+5. Corrupt an archive mid-download (proxy or `FailNextRequests` in a
+   local harness), point at a read-only or full target directory, and
+   use paths with spaces and non-ASCII characters (scenario 6).
+6. Uninstall: workspace and components survive; the opt-in removal
+   works (scenario 8).

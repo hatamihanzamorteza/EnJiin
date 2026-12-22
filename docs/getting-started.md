@@ -89,3 +89,21 @@ applies them on top of `appsettings.json`.
   repository root (relative `templates`/`generated_projects` paths).
 - **Template errors on project creation** - run the validator:
   `dotnet run --project tools/GameStudio.TemplateValidator -- templates`.
+
+## Phase 2 additions (developer view)
+
+The docker compose path above still works unchanged - external
+database mode needs zero components. The desktop client gained the
+managed database mode (a private PostgreSQL cluster under the state
+root - nothing is installed system-wide), self-update (off in
+development runs by design: an uninstalled app never checks the feed)
+and the component CLI:
+
+```bash
+dotnet run --project src/GameStudio.Desktop -- diagnose
+dotnet run --project src/GameStudio.Desktop -- components list
+```
+
+Release engineering (packing, catalog, dry runs) is documented in
+`docs/release-runbook.md`; pinned tooling restores with
+`dotnet tool restore`.

@@ -146,6 +146,30 @@ Template packs in `templates/packs/*.json` match a genre/scale selection and
 list the files to render from `templates/markdown/*.md`. The `base` pack is
 the wildcard fallback. See `docs/templates.md`.
 
+## Installation, updates and components (Phase 2)
+
+Two subsystems were added on top of the layers above; both sit behind
+application ports so the frameworks stay replaceable:
+
+- **Self-update** — `IUpdateService` (Application) with the
+  `UpdateCoordinator` (policy precedence, check interval, quiet
+  backoff, minimum supported version); the Velopack adapter lives in
+  Infrastructure, and an architecture test keeps Velopack out of every
+  other assembly. Feed: GitHub Releases of this repository, channels
+  per OS and variant (ADR 0009). Installers: Velopack
+  (`VelopackApp.Build().Run()` is the first statement of `Main`), with
+  the runtime strategy per platform in ADR 0008.
+- **Component provisioning** — the requirements manifest (embedded),
+  the signed catalog (Ed25519, ADR 0003), the managed store, the
+  acquirer (resumable, hash-verified, atomic installs) and resolution
+  with the location contract of ADR 0006 (install root + bin
+  directory). Machine policy outranks user paths; discovery reads
+  environment variables, wildcards and the Windows registry behind
+  `IPathCandidateExpander`/`IRegistryLookup`.
+
+The same executable hosts a CLI (`components`, `diagnose`) that reuses
+the production services headlessly.
+
 ## Cross-cutting concerns
 
 - **Dependency injection** — every layer ships `Add<Layer>()` extension

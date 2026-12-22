@@ -172,6 +172,10 @@ jobs:
           foreach ($tag in $tags) {
             if ("refs/tags/$tag" -ne "$env:GITHUB_REF") { $previous = $tag; break }
           }
+          # Seeding is best-effort: the absence of a previous release
+          # (first release, or tags without releases like dry-run tags)
+          # is normal, so the step always exits 0 explicitly - GitHub's
+          # pwsh wrapper otherwise propagates gh's failure exit code.
           if (-not $previous) {
             Write-Host "No previous tag found; this is the first release (full packages only, no deltas)."
           } elseif (-not (gh release view $previous --json tagName 2>$null)) {
@@ -181,6 +185,7 @@ jobs:
             gh release download $previous --pattern "*.nupkg" --pattern "releases.win*.json" --pattern "assets.win*.json" --pattern "RELEASES-*" --dir releases --clobber 2>$null
             if (Test-Path releases) { Get-ChildItem releases | ForEach-Object { Write-Host "seeded $($_.Name)" } }
           }
+          exit 0
         env:
           GH_TOKEN: ${{ github.token }}
 

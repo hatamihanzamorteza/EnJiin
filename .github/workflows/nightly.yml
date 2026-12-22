@@ -134,6 +134,9 @@ jobs:
           } else {
             Write-Host "No previous nightly; packing full packages only."
           }
+          # Best-effort seeding (see the release workflow's note); the
+          # pwsh wrapper otherwise propagates gh's exit code.
+          exit 0
         env:
           GH_TOKEN: ${{ github.token }}
 
