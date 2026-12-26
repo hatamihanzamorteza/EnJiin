@@ -17,6 +17,12 @@ name: e2e
 #   6. uninstall/removal keeps components, workspace and state
 
 on:
+  # Runs the proof on this branch while it is under development. Once
+  # the file exists on main, workflow_dispatch covers on-demand runs
+  # (GitHub only lists workflows that exist on the default branch) and
+  # this push trigger can be dropped.
+  push:
+    branches: [phase3/first-run-and-proof]
   workflow_dispatch:
     inputs:
       windows:
