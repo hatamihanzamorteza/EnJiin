@@ -69,7 +69,9 @@ function New-StubPostgres([string]$Version, [string]$OutputRoot) {
     Say "building the stub PostgreSQL $Version binaries"
     $bin = Join-Path $OutputRoot 'pgsql\bin'
     New-Item -ItemType Directory -Force -Path $bin | Out-Null
-    foreach ($tool in 'postgres', 'initdb', 'pg_ctl', 'psql') {
+    # enjiin-stub-postgres is the name the e2e builds' detect rule looks
+    # for, so the PostgreSQL pre-installed on the runners never matches.
+    foreach ($tool in 'enjiin-stub-postgres', 'initdb', 'pg_ctl', 'psql') {
         dotnet publish (Join-Path $RepoRoot 'scripts/e2e/stub-postgres/StubPostgres.csproj') `
             -c Release -r win-x64 --self-contained false `
             "-p:AssemblyName=$tool" "-p:StubPostgresVersion=$Version" `
@@ -79,7 +81,7 @@ function New-StubPostgres([string]$Version, [string]$OutputRoot) {
     }
     Get-ChildItem $bin -Filter '*.pdb' | Remove-Item
     # The archive layout mirrors the real EDB archives: pgsql/bin under
-    # the extraction root, entry point pgsql/bin/postgres.exe.
+    # the extraction root, entry point pgsql/bin/enjiin-stub-postgres.exe.
     $zip = Join-Path $WorkDir "feed\stub-postgres-$Version-win-x64.zip"
     Compress-Archive -Path (Join-Path $OutputRoot 'pgsql') -DestinationPath $zip -Force
     Assert-True (Test-Path $zip) "the stub zip $zip was not written"
@@ -100,7 +102,7 @@ function New-SourcesFile([string]$Version, [string]$Path) {
                     [ordered]@{
                         runtimeId = 'win-x64'
                         url = "$FeedUrl/stub-postgres-$Version-win-x64.zip"
-                        entryPoint = 'pgsql/bin/postgres.exe'
+                        entryPoint = 'pgsql/bin/enjiin-stub-postgres.exe'
                     }
                 )
             }
@@ -239,10 +241,17 @@ function Assert-FeedSince([int]$Mark, [string]$Pattern, [int]$Expected, [string]
 function Publish-App([string]$Version, [switch]$NewerManifest) {
     Say "publishing and packing EnJiin $Version"
     $manifest = Join-Path $RepoRoot $ManifestPath
+    # Every e2e build renames the detect executable to the stub's name:
+    # the GitHub runners ship a real PostgreSQL, and discovery must not
+    # shadow the catalog this run serves (the shipped manifest is
+    # restored afterwards).
+    $content = (Get-Content $manifest -Raw) -replace '"executableName": "postgres"', '"executableName": "enjiin-stub-postgres"'
     if ($NewerManifest) {
-        # 0.2.0 requires a component minor newer than what 0.1.x needs.
-        (Get-Content $manifest -Raw) -replace '"range": ">=16.4"', '"range": ">=17.13"' | Set-Content -LiteralPath $manifest
+        # 0.2.0 additionally requires a component minor newer than what
+        # 0.1.x needs.
+        $content = $content -replace '"range": ">=16.4"', '"range": ">=17.13"'
     }
+    Set-Content -LiteralPath $manifest -Value $content
     try {
         dotnet publish (Join-Path $RepoRoot 'src/GameStudio.Desktop/GameStudio.Desktop.csproj') `
             -c Release -r win-x64 --self-contained false `
@@ -264,22 +273,40 @@ function Publish-App([string]$Version, [switch]$NewerManifest) {
 }
 
 function Invoke-App([string[]]$Arguments, [int[]]$AllowedExitCodes = @(0)) {
-    $output = & $script:AppExe @Arguments 2>&1 | ForEach-Object ToString
-    $exit = $LASTEXITCODE
-    $output | Write-Host
+    # The app is never run through a pipe: a Velopack apply spawns an
+    # updater child that would inherit the pipe and hold the shell until
+    # its own wait timeout. Files redirect, the process is awaited, and
+    # the captured output is echoed afterwards.
+    $stdout = Join-Path $WorkDir 'app-stdout.txt'
+    $stderr = Join-Path $WorkDir 'app-stderr.txt'
+    $process = Start-Process -FilePath $script:AppExe -ArgumentList $Arguments `
+        -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru -WindowStyle Hidden
+    $output = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) -join "`n"
+    $errors = @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) -join "`n"
+    if ($output) { $output | Write-Host }
+    if ($errors) { $errors | Write-Host }
+    $exit = $process.ExitCode
     if ($AllowedExitCodes -notcontains $exit) {
         Fail "EnJiin $($Arguments -join ' ') exited $exit (allowed: $($AllowedExitCodes -join ','))"
     }
-    return @{ Exit = $exit; Output = ($output -join "`n") }
+    return @{ Exit = $exit; Output = "$output`n$errors" }
 }
 
-function Wait-AppVersion([string]$Expected, [int]$Seconds = 120) {
+function Wait-AppVersion([string]$Expected, [int]$Seconds = 180) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
-        $out = (& $script:AppExe update status --json 2>&1 | ForEach-Object ToString) -join ''
-        if ($LASTEXITCODE -eq 0 -and $out -match ('"currentVersion":\s*"' + [regex]::Escape($Expected) + '"')) {
+        $stdout = Join-Path $WorkDir 'poll-stdout.txt'
+        $stderr = Join-Path $WorkDir 'poll-stderr.txt'
+        $process = Start-Process -FilePath $script:AppExe -ArgumentList @('update', 'status', '--json') `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -WindowStyle Hidden
+        if ($process.WaitForExit(20000)
+            -and $process.ExitCode -eq 0
+            -and ((Get-Content -LiteralPath $stdout -Raw -ErrorAction SilentlyContinue) -match ('"currentVersion":\s*"' + [regex]::Escape($Expected) + '"'))) {
             Say "the installed version is now $Expected"
             return
+        }
+        if (-not $process.HasExited) {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
         }
         Start-Sleep -Seconds 3
     }

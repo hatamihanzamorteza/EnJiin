@@ -65,7 +65,9 @@ new_stub_postgres() {
     local version="$1" output="$2"
     say "building the stub PostgreSQL $version binaries"
     mkdir -p "${output}/pgsql/bin"
-    for tool in postgres initdb pg_ctl psql; do
+    # enjiin-stub-postgres is the name the e2e builds' detect rule looks
+    # for, so the PostgreSQL pre-installed on the runners never matches.
+    for tool in enjiin-stub-postgres initdb pg_ctl psql; do
         dotnet publish "${REPO_ROOT}/scripts/e2e/stub-postgres/StubPostgres.csproj" \
             -c Release -r "$RID" --self-contained false \
             -p:AssemblyName="$tool" -p:StubPostgresVersion="$version" \
@@ -94,7 +96,7 @@ new_sources_file() {
         {
           "runtimeId": "${RID}",
           "url": "${FEED_URL}/stub-postgres-${version}-${RID}.zip",
-          "entryPoint": "pgsql/bin/postgres"
+          "entryPoint": "pgsql/bin/enjiin-stub-postgres"
         }
       ]
     }
@@ -193,6 +195,11 @@ publish_app() {
     local version="$1" newer_manifest="${2:-}"
     say "publishing and packing EnJiin $version"
     local manifest="${REPO_ROOT}/src/GameStudio.Desktop/components.manifest.json"
+    # Every e2e build renames the detect executable to the stub's name:
+    # the GitHub runners ship a real PostgreSQL, and discovery must not
+    # shadow the catalog this run serves (the shipped manifest is
+    # restored afterwards).
+    sed -i '' 's/"executableName": "postgres"/"executableName": "enjiin-stub-postgres"/g' "$manifest"
     if [ -n "$newer_manifest" ]; then
         sed -i '' 's/"range": ">=16.4"/"range": ">=17.13"/' "$manifest"
     fi
@@ -215,28 +222,38 @@ publish_app() {
 }
 
 run_app() {
+    # The app is never run through a pipe: a Velopack apply spawns an
+    # updater child that would inherit the pipe and hold the shell until
+    # its own wait timeout. Output goes to a file that is echoed after
+    # the process exits.
     local allowed="${ALLOWED_EXIT:-0}"
     set +e
-    "$APP_EXE" "$@" 2>&1 | tee "${WORK_DIR}/last-output.txt"
-    local exit_code=${PIPESTATUS[0]}
+    timeout 300 "$APP_EXE" "$@" > "${WORK_DIR}/last-output.txt" 2>&1
+    local exit_code=$?
     set -e
+    cat "${WORK_DIR}/last-output.txt"
     if ! echo " $allowed " | grep -q " $exit_code "; then
         die "EnJiin $* exited $exit_code (allowed: $allowed)"
     fi
 }
 
 wait_app_version() {
-    local expected="$1" seconds="${2:-120}"
+    # Reads the version straight from the app bundle's Info.plist: no
+    # EnJiin process runs while the updater applies, so the poll cannot
+    # be mistaken for the updating application.
+    local expected="$1" seconds="${2:-180}"
     local deadline=$((SECONDS + seconds))
+    local bundle_version=""
     while [ $SECONDS -lt $deadline ]; do
-        if "$APP_EXE" update status --json 2>/dev/null \
-            | grep -q "\"currentVersion\": \"$expected\""; then
+        bundle_version=$(plutil -extract CFBundleShortVersionString raw \
+            /Applications/EnJiin.app/Contents/Info.plist 2>/dev/null || true)
+        if [ "$bundle_version" = "$expected" ]; then
             say "the installed version is now $expected"
             return 0
         fi
         sleep 3
     done
-    die "the installed version never became $expected"
+    die "the installed version never became $expected (Info.plist says ${bundle_version:-nothing})"
 }
 
 cleanup() {
@@ -288,6 +305,9 @@ setup_pkg=$(ls "${WORK_DIR}/feed/"*Setup.pkg 2>/dev/null | head -1)
 say "installing $setup_pkg"
 sudo installer -pkg "$setup_pkg" -target /
 [ -x "$APP_EXE" ] || die "the installed app was not found at $APP_EXE"
+# The pkg installs as root; the updater (run as the user) needs write
+# access to the bundle it replaces.
+sudo chown -R "$(id -un):$(id -gn)" /Applications/EnJiin.app
 
 mark1=$(feed_mark)
 run_app components install
@@ -345,8 +365,8 @@ run_app components gc
 [ -d "${WORK_DIR}/components-a/postgresql/17.12.0" ] \
     || die 'the keep-newest-two rule must retain the previous version'
 stub_bin="${WORK_DIR}/stub-postgres-17.12.0/pgsql/bin"
-run_app components import postgresql 17.11.0 "$stub_bin" postgres
-run_app components import postgresql 17.10.0 "$stub_bin" postgres
+run_app components import postgresql 17.11.0 "$stub_bin" enjiin-stub-postgres
+run_app components import postgresql 17.10.0 "$stub_bin" enjiin-stub-postgres
 run_app components gc
 [ ! -d "${WORK_DIR}/components-a/postgresql/17.10.0" ] || die 'the oldest version was not collected'
 [ -d "${WORK_DIR}/components-a/postgresql/17.11.0" ] || die 'the second-newest unreferenced version was collected'

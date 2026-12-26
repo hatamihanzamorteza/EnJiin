@@ -1,15 +1,21 @@
 // A fake PostgreSQL tool set for the end-to-end update tests. The same
-// program is published four times, once per executable name, and behaves
+// program is published under several executable names and behaves
 // exactly like the parts of PostgreSQL EnJiin invokes:
 //
-//   postgres --version   the discovery and version probe
-//   initdb -D <dir> ...  creates the marker files the provisioner checks
-//   pg_ctl ... start|stop|--version   lifecycle (exit code is the signal)
-//   psql -tAc <probe> | -f <script>   the role probe and the role script
+//   enjiin-stub-postgres --version   the discovery and version probe
+//   postgres --version               the archive entry point
+//   initdb -D <dir> ...              creates the marker files the provisioner checks
+//   pg_ctl ... start|stop|--version  lifecycle (exit code is the signal)
+//   psql -tAc <probe> | -f <script>  the role probe and the role script
+//
+// The end-to-end builds rename the manifest's detect executable to
+// enjiin-stub-postgres so the PostgreSQL pre-installed on the CI
+// runners is invisible to discovery and the catalog is exercised
+// instead; only the stub answers to that name.
 //
 // It runs on the test runner only, never ships, and prints the version it
-// was published with (AssemblyVersion) so each catalog version reports its
-// own.
+// was published with (assembly metadata) so each catalog version reports
+// its own.
 
 using System.Reflection;
 
@@ -20,7 +26,7 @@ var version = metadata?.Value ?? "17.12.0";
 
 return name.ToLowerInvariant() switch
 {
-    "postgres" => Postgres(version, args),
+    "postgres" or "enjiin-stub-postgres" => Postgres(version, args),
     "initdb" => InitDb(version, args),
     "pg_ctl" => PgCtl(version, args),
     "psql" => Psql(version, args),
