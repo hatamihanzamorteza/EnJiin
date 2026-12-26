@@ -225,10 +225,15 @@ run_app() {
     # The app is never run through a pipe: a Velopack apply spawns an
     # updater child that would inherit the pipe and hold the shell until
     # its own wait timeout. Output goes to a file that is echoed after
-    # the process exits.
+    # the process exits. GNU timeout bounds a hung process where the
+    # platform has it (macOS does not).
     local allowed="${ALLOWED_EXIT:-0}"
     set +e
-    timeout 300 "$APP_EXE" "$@" > "${WORK_DIR}/last-output.txt" 2>&1
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 300 "$APP_EXE" "$@" > "${WORK_DIR}/last-output.txt" 2>&1
+    else
+        "$APP_EXE" "$@" > "${WORK_DIR}/last-output.txt" 2>&1
+    fi
     local exit_code=$?
     set -e
     cat "${WORK_DIR}/last-output.txt"

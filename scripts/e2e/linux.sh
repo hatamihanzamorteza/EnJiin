@@ -231,10 +231,15 @@ run_app() {
     # The app is never run through a pipe: a Velopack apply spawns an
     # updater child that would inherit the pipe and hold the shell until
     # its own wait timeout. Output goes to a file that is echoed after
-    # the process exits.
+    # the process exits. GNU timeout bounds a hung process where the
+    # platform has it.
     local allowed="${ALLOWED_EXIT:-0}"
     set +e
-    timeout 300 "$APP_EXE" "$@" > "${WORK_DIR}/last-output.txt" 2>&1
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 300 "$APP_EXE" "$@" > "${WORK_DIR}/last-output.txt" 2>&1
+    else
+        "$APP_EXE" "$@" > "${WORK_DIR}/last-output.txt" 2>&1
+    fi
     local exit_code=$?
     set -e
     cat "${WORK_DIR}/last-output.txt"
@@ -307,7 +312,11 @@ new_catalog 17.12.0
 
 write_policy "$FEED_URL" "${WORK_DIR}/state-a" "${WORK_DIR}/components-a" "${WORK_DIR}/workspace-a"
 
-APP_EXE="${WORK_DIR}/feed/EnJiin.AppImage"
+# The application is a copy outside the feed directory: every pack
+# overwrites the feed's AppImage, and the update must apply to the
+# installed copy, not to the file the feed serves.
+APP_EXE="${WORK_DIR}/enjiin.AppImage"
+cp "${WORK_DIR}/feed/EnJiin.AppImage" "$APP_EXE"
 chmod +x "$APP_EXE"
 mark1=$(feed_mark)
 # The AppImage runs without FUSE on headless runners via extraction.

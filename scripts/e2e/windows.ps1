@@ -299,9 +299,9 @@ function Wait-AppVersion([string]$Expected, [int]$Seconds = 180) {
         $stderr = Join-Path $WorkDir 'poll-stderr.txt'
         $process = Start-Process -FilePath $script:AppExe -ArgumentList @('update', 'status', '--json') `
             -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -WindowStyle Hidden
-        if ($process.WaitForExit(20000)
-            -and $process.ExitCode -eq 0
-            -and ((Get-Content -LiteralPath $stdout -Raw -ErrorAction SilentlyContinue) -match ('"currentVersion":\s*"' + [regex]::Escape($Expected) + '"'))) {
+        if ($process.WaitForExit(20000) -and
+            $process.ExitCode -eq 0 -and
+            ((Get-Content -LiteralPath $stdout -Raw -ErrorAction SilentlyContinue) -match ('"currentVersion":\s*"' + [regex]::Escape($Expected) + '"'))) {
             Say "the installed version is now $Expected"
             return
         }
