@@ -54,10 +54,23 @@ EnJiin components verify [id]     # run health checks
 EnJiin components install         # reconcile with the catalog (downloads what is missing)
 EnJiin components import <id> <version> <path> <entry-point>   # offline import
 EnJiin components gc              # remove unreferenced old versions
+EnJiin update check               # is a newer release out? (never needs a display)
+EnJiin update download            # fetch the newest release of the channel
+EnJiin update apply [--no-restart]# apply it, restarting or on the next exit
+EnJiin update status              # installed version, channel, mode, last check
 EnJiin diagnose                   # versions, storage, policy, component status, update state, log path
 EnJiin --first-run --accept-defaults    # unattended install (default choices, no dialogs)
 EnJiin --offline                        # no network this session
 ```
+
+Update options: `--channel stable|beta|nightly` (default: the configured
+channel), `--json` for one machine-readable document per command, and
+`--no-restart` on apply for scripted runs. Exit codes are stable:
+`0` done, `1` failed (feed unavailable, download failed, offline or
+disabled by policy), `2` usage, `3` update available (check),
+`4` this copy is not an installed application. The update commands
+use the same feed, channel and policy as the application itself; the
+feed can only be redirected through the machine policy (ADR 0011).
 
 ## Restricted networks
 

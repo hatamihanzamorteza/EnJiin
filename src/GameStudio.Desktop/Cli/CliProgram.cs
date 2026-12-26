@@ -12,20 +12,23 @@ using GameStudio.Desktop.Startup;
 
 /// <summary>
 /// The command-line surface of the same executable: component
-/// management and diagnostics, without starting the UI. A recognized
-/// subcommand runs headlessly and returns an exit code; anything else
-/// returns null and the desktop app starts.
+/// management, updates and diagnostics, without starting the UI. A
+/// recognized subcommand runs headlessly and returns an exit code;
+/// anything else returns null and the desktop app starts.
 ///
 ///   EnJiin components list
 ///   EnJiin components verify [id]
 ///   EnJiin components install
 ///   EnJiin components import &lt;id&gt; &lt;version&gt; &lt;path&gt; &lt;entry-point&gt;
 ///   EnJiin components gc
+///   EnJiin update check|download|apply|status [--channel ...] [--json] [--no-restart]
 ///   EnJiin diagnose
 ///
 /// The commands share the production services the GUI startup uses:
 /// the same embedded manifest, the same machine policy, the same
-/// registry-aware discovery, the same signed-catalog verification.
+/// registry-aware discovery, the same signed-catalog verification and,
+/// for update, the same coordinator and feed the watcher and banner
+/// use (ADR 0011).
 /// </summary>
 public static class CliProgram
 {
@@ -44,6 +47,7 @@ public static class CliProgram
         return args[0].ToLowerInvariant() switch
         {
             "components" => HandleComponents(args[1..]),
+            "update" => HandleUpdate(args[1..]),
             "diagnose" => Diagnose(),
             _ => null,
         };
@@ -223,8 +227,103 @@ public static class CliProgram
     private static int Unknown(string command)
     {
         Console.Error.WriteLine($"Unknown command '{command}'.");
-        Console.Error.WriteLine("Usage: EnJiin <components|diagnose> [...]");
+        Console.Error.WriteLine("Usage: EnJiin <components|update|diagnose> [...]");
         return 2;
+    }
+
+    private static int? HandleUpdate(string[] args)
+    {
+        if (args.Length == 0 || args[0].ToLowerInvariant() is not ("check" or "download" or "apply" or "status"))
+        {
+            UpdateUsage();
+            return 2;
+        }
+
+        var subcommand = args[0].ToLowerInvariant();
+        string? channel = null;
+        var json = false;
+        var noRestart = false;
+        for (var i = 1; i < args.Length; i++)
+        {
+            if (args[i] == "--json")
+            {
+                json = true;
+            }
+            else if (args[i] == "--no-restart")
+            {
+                noRestart = true;
+            }
+            else if (args[i] == "--channel" && i + 1 < args.Length && ParseChannel(args[i + 1]) is { } named)
+            {
+                channel = named;
+                i++;
+            }
+            else
+            {
+                if (args[i] == "--channel")
+                {
+                    Console.Error.WriteLine($"Unknown channel '{(i + 1 < args.Length ? args[i + 1] : string.Empty)}'. Expected stable, beta or nightly.");
+                }
+
+                UpdateUsage();
+                return 2;
+            }
+        }
+
+        // The commands and their arguments are validated before any
+        // service is built, so usage errors never touch the machine.
+        var policy = MachinePolicy.Load();
+        var settings = LoadSettings();
+        var effectiveChannel = channel ?? UpdateWatcher.EffectiveChannel(policy.UpdateChannel, settings.Settings.UpdateChannel);
+
+        var updateService = new GameStudio.Infrastructure.Updates.VelopackUpdateService(
+            effectiveChannel, policy.UpdateFeedUrl, policy.Offline == true);
+        var stateStore = new GameStudio.Infrastructure.Updates.UpdateStateStore(settings.StateRoot);
+        var coordinator = new UpdateCoordinator(updateService, stateStore);
+        var update = new UpdateCli(
+            updateService,
+            coordinator,
+            stateStore,
+            policy.UpdateMode,
+            settings.Settings.UpdateMode,
+            policy.Offline == true,
+            Console.Out);
+        var options = new UpdateCliOptions(effectiveChannel, json, noRestart);
+
+        return subcommand switch
+        {
+            "check" => update.Check(options, CancellationToken.None),
+            "download" => update.Download(options, CancellationToken.None),
+            "apply" => update.Apply(options, CancellationToken.None),
+            _ => update.Status(options),
+        };
+    }
+
+    /// <summary>
+    /// Maps a user-provided channel name to the canonical one the
+    /// update service switches on; null when the text is not a channel.
+    /// </summary>
+    /// <param name="text">The raw argument.</param>
+    /// <returns>Stable, Beta or Nightly, or null.</returns>
+    private static string? ParseChannel(string text)
+    {
+        return text.Trim().ToLowerInvariant() switch
+        {
+            "stable" => "Stable",
+            "beta" => "Beta",
+            "nightly" => "Nightly",
+            _ => null,
+        };
+    }
+
+    private static void UpdateUsage()
+    {
+        Console.Error.WriteLine("Usage: EnJiin update <check|download|apply|status> [options]");
+        Console.Error.WriteLine("Options:");
+        Console.Error.WriteLine("  --channel stable|beta|nightly   The channel to use (default: the configured one)");
+        Console.Error.WriteLine("  --json                          Machine-readable output for scripts");
+        Console.Error.WriteLine("  --no-restart                    update apply: stage the update for the next exit instead of restarting");
+        Console.Error.WriteLine("Exit codes: 0 done, 1 failed, 2 usage, 3 update available (check), 4 not installed");
     }
 
     private static CliServices BuildServices()
@@ -250,15 +349,25 @@ public static class CliProgram
     private static CliSettings LoadSettings()
     {
         var anchor = StorageLocations.GetAnchorDirectory();
-        var stateRoot = Environment.GetEnvironmentVariable("ENJIIN_STATE_ROOT")
-            ?? Path.Combine(anchor, "state");
         var policy = MachinePolicy.Load();
-        var settingsRoot = policy.StateRoot ?? stateRoot;
-        var settings = new JsonSettingsService(settingsRoot).Load();
+
+        // The same precedence the startup pipeline resolves: machine
+        // policy, then the environment variables, then the OS default
+        // (StorageRootResolver.Pick). A policy-pinned root must reach
+        // every entry point - the GUI, the components commands and the
+        // update state - or the CLI would read and write a different
+        // state directory than an installed app on the same machine.
+        var stateRoot = policy.StateRoot
+            ?? Environment.GetEnvironmentVariable(StorageRootResolver.StateRootVariable)
+            ?? Path.Combine(anchor, "state");
+        var componentsRoot = policy.ComponentsRoot
+            ?? Environment.GetEnvironmentVariable(StorageRootResolver.ComponentsRootVariable)
+            ?? Path.Combine(anchor, "components");
+        var settings = new JsonSettingsService(stateRoot).Load();
         return new CliSettings(
             settings,
             StateRoot: stateRoot,
-            ComponentsRoot: policy.ComponentsRoot ?? Path.Combine(anchor, "components"));
+            ComponentsRoot: componentsRoot);
     }
 
     private static RequirementsManifest LoadEmbeddedManifest()

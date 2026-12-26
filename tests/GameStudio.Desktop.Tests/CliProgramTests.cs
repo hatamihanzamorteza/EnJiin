@@ -31,6 +31,19 @@ public class CliProgramTests
     }
 
     [Theory]
+    [InlineData(new string[] { "update" }, 2)]
+    [InlineData(new string[] { "update", "nonsense" }, 2)]
+    [InlineData(new string[] { "update", "check", "--channel", "wrong" }, 2)]
+    [InlineData(new string[] { "update", "check", "--unexpected" }, 2)]
+    public void Malformed_update_commands_print_usage_before_anything_runs(string[] args, int expected)
+    {
+        // Usage errors are refused before a single service is built,
+        // so an invalid invocation never touches the machine. Valid
+        // invocations are exercised by the e2e workflow, not here.
+        Assert.Equal(expected, CliProgram.TryHandle(args));
+    }
+
+    [Theory]
     [InlineData(new string[] { "components" }, 2)]
     [InlineData(new string[] { "components", "nonsense" }, 2)]
     [InlineData(new string[] { "components", "import", "postgresql" }, 2)]
