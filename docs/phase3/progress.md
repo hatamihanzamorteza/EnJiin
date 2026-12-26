@@ -116,8 +116,41 @@ https://github.com/hatamihanzamorteza/EnJiin/actions/runs/51929975471
 
 ## P2 - the first-run wizard with consent (R3)
 
-Status: code complete, tests green locally; CI evidence for the exact
-commit is appended below once the run lands.
+Status: DONE. CI green on windows-latest, ubuntu-latest and
+macos-latest at 9aa93d0 (ci: https://github.com/hatamihanzamorteza/EnJiin/actions/runs/51956665070),
+and the e2e proof green on all three with all seven scenarios,
+including the new first-run one
+(https://github.com/hatamihanzamorteza/EnJiin/actions/runs/51956658440).
+
+Getting there took three e2e runs, each with one honest fix:
+
+- cd0dbc5 failed on Linux and macOS: scenario 4 rebuilt the 17.13.0
+  stub, rewriting the feed's zip with a hash the published catalog no
+  longer recorded, and the first run's download failed the SHA-256
+  check. Scenario 4 now reuses the stub built for scenario 3.
+- 7073c94 hung on Windows for the whole job timeout: the stub pg_ctl
+  spawned the stub server, and on Windows a grandchild inherits every
+  inheritable handle even when the child's own stdio is redirected -
+  the server kept pg_ctl's redirected pipes to the app open, so the
+  app's read-to-EOF after pg_ctl exited never completed. Unix execs
+  close the inherited descriptors, which is why only Windows hung.
+  The stub pg_ctl now launches the server shell-launched on Windows
+  (no handle inheritance at all), and SystemProcessRunner - the
+  product's own runner - now bounds the output drain so no leftover
+  grandchild can ever hang a run again (three regression tests cover
+  the grandchild case, the normal run and the timeout kill). The e2e
+  driver also bounds every app invocation, kills hung runs by tree
+  and prints the app's own log tail on a breach.
+- 9aa93d0 also fixed the Windows bootstrap assertion: JSON escapes
+  the path separators, so a text comparison could never match a
+  Windows path; the scenario parses the pointer instead.
+
+The full first-run evidence on all three OSes: the unattended first
+run exits 0 with "EnJiin is set up with the default locations", the
+settings file records the completed first run, the bootstrap pointer
+pins the three roots, the component downloads exactly once into the
+fresh store, the managed stub database starts and the real migrations
+apply, and a second run is a no-op that downloads nothing.
 
 What a user sees now, in order: Welcome (what the wizard collects, that
 nothing downloads without consent) -> Storage locations (defaults
@@ -171,8 +204,10 @@ and the DatabaseChoicePersister tests.
   bootstrap pointer, retry after going back, cancel, recovery entry),
   6 DatabaseChoicePersister tests (the ported recovery behaviours),
   4 PlanAsync tests in the Infrastructure suite, 5 headless-first-run
-  tests, 1 stub server proof run. All existing suites stay green
-  (569 tests locally).
+  tests, 3 SystemProcessRunner regression tests, and the local stub
+  server proof (the real provisioner, the real EF liveness probe and
+  the real guarded migrator against the stub, transcript above in the
+  P1b pattern). All suites green locally (572 tests) and in CI.
 
 ## Next in this branch
 
