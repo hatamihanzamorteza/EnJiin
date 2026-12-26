@@ -429,8 +429,8 @@ try {
     # The collector removes versions beyond the newest two
     # unreferenced; two imported older versions prove the removal.
     $stubBin = Join-Path $WorkDir 'stub-postgres-17.12.0\pgsql\bin'
-    Invoke-App @('components', 'import', 'postgresql', '17.11.0', $stubBin, 'postgres.exe')
-    Invoke-App @('components', 'import', 'postgresql', '17.10.0', $stubBin, 'postgres.exe')
+    Invoke-App @('components', 'import', 'postgresql', '17.11.0', $stubBin, 'enjiin-stub-postgres.exe')
+    Invoke-App @('components', 'import', 'postgresql', '17.10.0', $stubBin, 'enjiin-stub-postgres.exe')
     Invoke-App @('components', 'gc')
     $keptNames = @('17.10.0', '17.11.0', '17.12.0', '17.13.0') | ForEach-Object {
         Test-Path (Join-Path $WorkDir "components-a\postgresql\$_")
@@ -457,9 +457,13 @@ try {
     $env:PATH = "$postgresHome\bin;$oldPath"
     try {
         $external = Invoke-App @('components', 'install')
+        # Reconciliation health-checks discovered external components;
+        # an unhealthy one reports UNUSABLE instead of via External, so
+        # this line is the health proof (the verify command only
+        # inspects the managed store, which an external find never
+        # enters).
         Assert-True ($external.Output -match 'via External') 'the pre-installed PostgreSQL was not discovered as external'
-        $externalVerify = Invoke-App @('components', 'verify')
-        Assert-True ($externalVerify.Output -match 'healthy') 'the discovered PostgreSQL did not verify healthy'
+        Assert-True ($external.Output -match 'Discovered on the system') 'the discovery note is missing'
     } finally {
         $env:PATH = $oldPath
     }

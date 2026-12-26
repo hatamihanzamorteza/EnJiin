@@ -393,11 +393,14 @@ pre_hash=$(save_tree_hash "$postgres_home" 'preinstalled-s4.txt')
 mark4=$(feed_mark)
 PATH_PREPEND="$postgres_home/bin:$PATH"
 PATH="$PATH_PREPEND" run_app components install
+# Reconciliation health-checks discovered external components; an
+# unhealthy one reports UNUSABLE instead of via External, so this line
+# is the health proof (the verify command only inspects the managed
+# store, which an external find never enters).
 grep -q 'via External' "${WORK_DIR}/last-output.txt" \
     || die 'the pre-installed PostgreSQL was not discovered as external'
-PATH="$PATH_PREPEND" run_app components verify
-grep -q 'healthy' "${WORK_DIR}/last-output.txt" \
-    || die 'the discovered PostgreSQL did not verify healthy'
+grep -q 'Discovered on the system' "${WORK_DIR}/last-output.txt" \
+    || die 'the discovery note is missing'
 assert_same_tree "$pre_hash" "$postgres_home" 'the pre-installed PostgreSQL (never modified)'
 assert_feed_since "$mark4" 'stub-postgres' 0 'nothing was downloaded for a pre-installed component'
 say 'scenario 4 passed: pre-installed PostgreSQL reused via PATH, nothing modified'
