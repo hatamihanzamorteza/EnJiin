@@ -62,7 +62,7 @@ env:
 jobs:
   windows:
     name: update proof (windows-latest)
-    if: ${{ inputs.windows != false }}
+    if: ${{ github.event_name == 'push' || inputs.windows }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -83,7 +83,7 @@ jobs:
 
   linux:
     name: update proof (ubuntu-latest, experimental)
-    if: ${{ inputs.linux != false }}
+    if: ${{ github.event_name == 'push' || inputs.linux }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -104,7 +104,7 @@ jobs:
 
   macos:
     name: update proof (macos-latest, experimental)
-    if: ${{ inputs.macos != false }}
+    if: ${{ github.event_name == 'push' || inputs.macos }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
