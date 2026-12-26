@@ -57,3 +57,68 @@ after the push.
   minimum-version refusal, user-mode vs policy-mode) plus usage-error
   dispatch tests that prove invalid invocations build no services.
 
+## P1b - the e2e update proof + P1c - the manual checklist
+
+Commit `049ddd2`. **Verified: the e2e workflow green on windows-latest,
+ubuntu-latest and macos-latest (experimental) for the exact tip**:
+https://github.com/hatamihanzamorteza/EnJiin/actions/runs/51929971276
+CI green on all three OSes for the same commit:
+https://github.com/hatamihanzamorteza/EnJiin/actions/runs/51929975471
+
+- `.github/workflows/e2e.yml` (on demand, called from the release dry
+  run, and push-triggered on this branch until it merges) drives six
+  scenarios per OS, every one asserted with file hashes, timestamps
+  and FakeFeed's request log (`scripts/e2e/README.md` documents the
+  exact assertions):
+  1. silent install (`Setup.exe --silent`, the flags verified against
+     the bundled Velopack's own reference and `--help` output) plus
+     headless provisioning from a signed catalog: exactly one
+     component download, healthy verification, hashes recorded.
+  2. 0.1.0 -> 0.1.1: check exits 3, download, apply --no-restart, the
+     installed version becomes 0.1.1, component files byte-identical
+     with unchanged timestamps, the workspace marker and the settings
+     intact, zero component downloads.
+  3. 0.2.0 whose manifest needs a newer component minor: only that
+     version downloads (exactly one stub request), side by side with
+     the old one; gc keeps the newest two unreferenced versions and
+     removes older ones (proven with two imported versions).
+  4. a pre-installed stub PostgreSQL (on PATH, and under the EDB
+     registry key on Windows) is discovered, health-checked through
+     reconciliation and reused: via External, zero downloads, the
+     pre-existing installation byte-identical afterwards.
+  5. refused, 404 and timeout feeds: update check exits 1 with one
+     plain line, diagnose exits 0, nothing crashes.
+  6. removing the app (the Add/Remove Programs uninstall on Windows,
+     the AppImage / .app elsewhere) leaves the components
+     byte-identical and the workspace in place.
+- The e2e builds rename the manifest's detect executable to
+  `enjiin-stub-postgres` because the GitHub runners ship a real
+  PostgreSQL (17.12 on windows-latest, 18.7 on ubuntu-latest) whose
+  discovery would legitimately shadow the catalog; only the stub
+  answers to the renamed probe. The shipped manifest is restored
+  after every publish.
+- Facts learned on the way, fixed in the scripts: the root
+  `EnJiin.exe` on Windows is a shim that relaunches through
+  `Update.exe` (real exit codes come from `current\EnJiin.exe`); an
+  apply spawns an updater that must not inherit a stdio pipe; the
+  macOS .app must be user-writable after a pkg install; zero-match
+  greps under pipefail need a guard; FakeFeed must not write a body
+  on HEAD responses (http.sys treats that as undefined).
+- Seven e2e runs total on this branch; the first five failed and each
+  fix is a commit above (FakeFeed HEAD handling, absolute work
+  directories, the runners' real PostgreSQL, the pipe-holding
+  updater, the current\ binary, the four-part macOS bundle version,
+  the pipefail feed counter, the import entry point, the scenario-6
+  baseline).
+- `docs/qa/phase2-e2e.md` is shrunk to the three checks that
+  genuinely need a human: second-launch window focus, discovery
+  against real installer layouts, and the service-state guard.
+
+## Next in this branch
+
+P2 (first-run wizard), P3 (Settings completion), P4 (release
+preflight and the draft-publish rehearsal), P5 (the ADR for the
+directory model, the macOS/Linux catalog questions, branding docs,
+licence notices) - each with CI green on all three OSes and its
+evidence recorded here.
+
