@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using GameStudio.Domain;
-using Platform = GameStudio.Domain.Platform;
+using GamePlatform = GameStudio.Domain.Platform;
 
 namespace GameStudio.UI.ViewModels;
 
@@ -29,7 +29,7 @@ public sealed partial class TechnicalStepViewModel : WizardStepViewModelBase
 
     /// <summary>Gets the target platforms; Windows is preselected.</summary>
     public ObservableCollection<PlatformOption> Platforms { get; } =
-        [.. Enum.GetValues<Platform>().Select(platform => new PlatformOption(platform, EnumText.PlatformName(platform), platform == Platform.Windows))];
+        [.. Enum.GetValues<GamePlatform>().Select(platform => new PlatformOption(platform, EnumText.PlatformName(platform), platform == GamePlatform.Windows))];
 
     /// <summary>Gets or sets the selected engine option.</summary>
     [ObservableProperty]
@@ -50,7 +50,7 @@ public sealed partial class TechnicalStepViewModel : WizardStepViewModelBase
     public MultiplayerMode SelectedMultiplayer => SelectedMultiplayerOption?.Value ?? MultiplayerMode.None;
 
     /// <summary>Gets the selected target platforms.</summary>
-    public IReadOnlyList<Platform> SelectedPlatforms => [.. Platforms.Where(platform => platform.IsSelected).Select(platform => platform.Platform)];
+    public IReadOnlyList<GamePlatform> SelectedPlatforms => [.. Platforms.Where(platform => platform.IsSelected).Select(platform => platform.Platform)];
 
     /// <inheritdoc />
     public override string? Validate()
@@ -66,7 +66,7 @@ public sealed partial class TechnicalStepViewModel : WizardStepViewModelBase
         TargetPerformance = string.Empty;
         foreach (var platform in Platforms)
         {
-            platform.IsSelected = platform.Platform == Platform.Windows;
+            platform.IsSelected = platform.Platform == GamePlatform.Windows;
         }
     }
 }

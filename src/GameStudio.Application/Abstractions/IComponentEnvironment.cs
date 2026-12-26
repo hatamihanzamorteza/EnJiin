@@ -47,6 +47,48 @@ public sealed record ComponentStatus(
     string? BinDirectory = null);
 
 /// <summary>
+/// What one required component would need, resolved without downloading
+/// or installing anything. The first-run wizard shows one row per
+/// component in this shape and collects the user's consent before any
+/// byte is fetched.
+/// </summary>
+public enum ComponentPlanState
+{
+    /// <summary>Found on this machine (managed store, user path or system discovery) and usable.</summary>
+    FoundExisting,
+
+    /// <summary>Not on this machine; the catalog offers a version for this platform that can be downloaded.</summary>
+    WillDownload,
+
+    /// <summary>Not required in the currently selected configuration.</summary>
+    NotNeeded,
+
+    /// <summary>Not found, and nothing can be downloaded (offline policy, unreachable catalog, or no matching artefact).</summary>
+    NotAvailable,
+}
+
+/// <summary>
+/// One row of the first-run wizard's component overview: found,
+/// downloadable, not needed, or unavailable, with the reason in plain
+/// language.
+/// </summary>
+/// <param name="Id">The component identifier.</param>
+/// <param name="State">Found existing, will download, not needed, or not available.</param>
+/// <param name="Version">The version found, or the version a download would install.</param>
+/// <param name="Origin">Where a found component comes from.</param>
+/// <param name="Path">The install path of a found component.</param>
+/// <param name="DownloadSizeBytes">The exact download size in bytes, when one would be downloaded.</param>
+/// <param name="Message">A human-readable explanation, always filled.</param>
+public sealed record ComponentPlan(
+    string Id,
+    ComponentPlanState State,
+    string? Version,
+    ComponentOrigin? Origin,
+    string? Path,
+    long? DownloadSizeBytes,
+    string Message);
+
+/// <summary>
 /// Resolves the on-disk location of a component this build requires, for
 /// hosts that need to run processes from it (the managed database
 /// provisioner, the diagnostics command). Returns null when the
@@ -81,6 +123,20 @@ public interface IComponentService
     /// <param name="cancellationToken">Cancels the reconciliation.</param>
     /// <returns>The status of every applicable required component.</returns>
     Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(DatabaseMode databaseMode, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Resolves what each required component would need - found
+    /// locally, downloadable from the catalog, not needed in this
+    /// configuration, or unavailable - without downloading, installing
+    /// or changing anything. Requirements that do not apply to the
+    /// selected database mode are included as
+    /// <see cref="ComponentPlanState.NotNeeded"/> so the caller can show
+    /// the complete picture.
+    /// </summary>
+    /// <param name="databaseMode">The database configuration to plan for.</param>
+    /// <param name="cancellationToken">Cancels the plan lookup.</param>
+    /// <returns>One plan row per declared requirement.</returns>
+    Task<IReadOnlyList<ComponentPlan>> PlanAsync(DatabaseMode databaseMode, CancellationToken cancellationToken);
 
     /// <summary>
     /// Lists every component in the managed store.

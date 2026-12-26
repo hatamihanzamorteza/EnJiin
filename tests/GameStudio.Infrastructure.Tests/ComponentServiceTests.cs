@@ -337,6 +337,163 @@ public class ComponentServiceTests : IDisposable
         Assert.True(Assert.Single(statuses).IsUsable);
     }
 
+    [Fact]
+    public async Task Plan_reports_a_download_with_the_catalog_size_and_never_installs()
+    {
+        // Nothing on the machine, a signed catalog offering the current
+        // platform: the plan says what would download and how large it
+        // is, and no file appears anywhere.
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.5.0",
+              "artefacts": [{
+                "runtimeId": "{{RuntimeInformation.RuntimeIdentifier}}",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+        var componentsRoot = Path.Combine(_root, "plan-download-components");
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            componentsRoot,
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var plans = await service.PlanAsync(DatabaseMode.Managed, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.WillDownload, plan.State);
+        Assert.Equal("postgresql", plan.Id);
+        Assert.Equal("17.5.0", plan.Version);
+        Assert.Equal(document.Length, plan.DownloadSizeBytes);
+        Assert.Contains("17.5.0", plan.Message, StringComparison.Ordinal);
+        Assert.True(
+            !Directory.Exists(componentsRoot)
+                || !Directory.EnumerateFileSystemEntries(componentsRoot).Any(),
+            "a plan must not install anything");
+        Assert.Equal(0, server.RequestsServed);
+    }
+
+    [Fact]
+    public async Task Plan_reports_not_needed_in_external_database_mode_without_loading_the_catalog()
+    {
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogLoaded = false;
+
+        var service = new ComponentService(
+            manifest,
+            _ =>
+            {
+                catalogLoaded = true;
+                return Task.FromResult<CatalogDocument?>(new CatalogDocument("x"u8.ToArray(), new byte[64]));
+            },
+            new Ed25519CatalogVerifier(_publicHex),
+            Path.Combine(_root, "plan-external-components"),
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var plans = await service.PlanAsync(DatabaseMode.External, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.NotNeeded, plan.State);
+        Assert.Null(plan.Version);
+        Assert.False(catalogLoaded);
+    }
+
+    [Fact]
+    public async Task Plan_reports_found_existing_after_a_managed_install()
+    {
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.5.0",
+              "artefacts": [{
+                "runtimeId": "{{RuntimeInformation.RuntimeIdentifier}}",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+        var componentsRoot = Path.Combine(_root, "plan-found-components");
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            componentsRoot,
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        Assert.True(Assert.Single(statuses).IsUsable);
+
+        var plans = await service.PlanAsync(DatabaseMode.Managed, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.FoundExisting, plan.State);
+        Assert.Equal("17.5.0", plan.Version);
+        Assert.Equal(ComponentOrigin.Managed, plan.Origin);
+        Assert.NotNull(plan.Path);
+        Assert.Null(plan.DownloadSizeBytes);
+    }
+
+    [Fact]
+    public async Task Plan_without_a_catalog_offers_the_offline_options_in_plain_words()
+    {
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(null),
+            new Ed25519CatalogVerifier(_publicHex),
+            Path.Combine(_root, "plan-unavailable-components"),
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var plans = await service.PlanAsync(DatabaseMode.Managed, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.NotAvailable, plan.State);
+        Assert.Contains("could not be loaded", plan.Message, StringComparison.Ordinal);
+        Assert.Contains("imported offline", plan.Message, StringComparison.Ordinal);
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {

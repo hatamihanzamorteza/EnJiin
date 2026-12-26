@@ -1,0 +1,31 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels.FirstRun"
+             x:Class="GameStudio.UI.Views.FirstRun.WelcomeStepView"
+             x:DataType="vm:WelcomeStepViewModel">
+  <StackPanel Spacing="14">
+    <TextBlock Text="A few choices before EnJiin is ready"
+               Classes="sectionHeader" />
+
+    <TextBlock Text="This setup asks where EnJiin should keep its data, how it should provide its database, and shows exactly what would be downloaded before anything is."
+               TextWrapping="Wrap" />
+
+    <Border Classes="card" Padding="14">
+      <StackPanel Spacing="8">
+        <TextBlock Text="What happens during setup" Classes="fieldLabel" />
+        <TextBlock Text="1. Storage locations - the folders for settings, downloaded components and your game projects. The defaults fit most machines; you can change each one."
+                   TextWrapping="Wrap" />
+        <TextBlock Text="2. Components - what this build needs (for example PostgreSQL for the managed database). Everything already installed is found and reused; nothing is downloaded without your explicit consent."
+                   TextWrapping="Wrap" />
+        <TextBlock Text="3. Database - a private local instance EnJiin manages, or a server you already run."
+                   TextWrapping="Wrap" />
+        <TextBlock Text="4. Provisioning - the chosen setup is applied with progress shown; you can cancel and retry."
+                   TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+
+    <TextBlock Text="Nothing is sent anywhere, no folder is created and no file is downloaded until you confirm on the last step."
+               TextWrapping="Wrap"
+               Classes="hintText" />
+  </StackPanel>
+</UserControl>

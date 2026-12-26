@@ -77,6 +77,138 @@ public sealed class ComponentService : IComponentService, IComponentLocator
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<ComponentPlan>> PlanAsync(DatabaseMode databaseMode, CancellationToken cancellationToken)
+    {
+        var managedDatabaseSelected = databaseMode == DatabaseMode.Managed;
+        var applicable = _manifest.Applicable(managedDatabaseSelected).ToHashSet();
+        var plans = new List<ComponentPlan>(_manifest.Requirements.Count);
+
+        // Loaded lazily on the first component that does not resolve
+        // locally, exactly like reconciliation: a machine whose
+        // requirements all exist locally never touches the network.
+        ComponentCatalog? catalog = null;
+        var catalogLoaded = false;
+
+        var acquirer = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options);
+        var resolver = new ComponentResolver(_store, new SystemComponentDetector(_processRunner, _pathCandidateExpander));
+
+        foreach (var requirement in _manifest.Requirements)
+        {
+            if (!applicable.Contains(requirement))
+            {
+                plans.Add(new ComponentPlan(
+                    requirement.Id.Value,
+                    ComponentPlanState.NotNeeded,
+                    Version: null,
+                    Origin: null,
+                    Path: null,
+                    DownloadSizeBytes: null,
+                    Message: "Not needed with the selected database configuration."));
+                continue;
+            }
+
+            var resolution = resolver.ResolveDetailed(requirement, _policy, _userPaths);
+            if (resolution.Component is { } resolved)
+            {
+                var status = await ToStatusAsync(resolved, acquirer, requirement).ConfigureAwait(false);
+                plans.Add(new ComponentPlan(
+                    requirement.Id.Value,
+                    status.IsUsable ? ComponentPlanState.FoundExisting : ComponentPlanState.NotAvailable,
+                    resolved.Version.ToString(),
+                    status.Origin,
+                    resolved.Root,
+                    DownloadSizeBytes: null,
+                    status.Message));
+                continue;
+            }
+
+            if (!catalogLoaded)
+            {
+                catalog = await LoadCatalogAsync(cancellationToken).ConfigureAwait(false);
+                catalogLoaded = true;
+            }
+
+            plans.Add(PlanDownload(requirement, catalog, resolution.Report));
+        }
+
+        return plans;
+    }
+
+    private ComponentPlan PlanDownload(
+        ComponentRequirement requirement,
+        ComponentCatalog? catalog,
+        string? resolutionReport)
+    {
+        var why = Suffix(resolutionReport);
+
+        if (_policy.Offline == true)
+        {
+            return PlannedUnavailable(requirement,
+                "The offline policy is set and the component is not installed. Use an existing " +
+                "installation, or import the component from a local bundle." + why);
+        }
+
+        if (catalog is null)
+        {
+            return PlannedUnavailable(requirement,
+                "The component catalog could not be loaded or verified, so nothing can be " +
+                "downloaded. An existing installation can still be used, or the component can " +
+                "be imported offline." + why);
+        }
+
+        var entry = catalog.Find(requirement.Id);
+        if (entry is null)
+        {
+            return PlannedUnavailable(requirement,
+                "The component is required by this build but is not in the catalog." + why);
+        }
+
+        var selection = ComponentResolver.SelectForAcquisition(requirement, entry);
+        if (selection is null)
+        {
+            return PlannedUnavailable(requirement,
+                $"The catalog has no version of '{requirement.Id}' matching {requirement.Range} " +
+                $"for this platform." + why);
+        }
+
+        var (version, artefact) = selection.Value;
+        return new ComponentPlan(
+            requirement.Id.Value,
+            ComponentPlanState.WillDownload,
+            version.ToString(),
+            Application.ComponentOrigin.Managed,
+            Path: null,
+            artefact.Size,
+            $"Not installed; the catalog offers {version} ({FormatSize(artefact.Size)} to download).");
+    }
+
+    private static ComponentPlan PlannedUnavailable(ComponentRequirement requirement, string message)
+    {
+        return new ComponentPlan(
+            requirement.Id.Value,
+            ComponentPlanState.NotAvailable,
+            Version: null,
+            Origin: null,
+            Path: null,
+            DownloadSizeBytes: null,
+            message);
+    }
+
+    private static string Suffix(string? resolutionReport)
+    {
+        return resolutionReport is null
+            ? string.Empty
+            : " " + char.ToUpperInvariant(resolutionReport[0]) + resolutionReport[1..] + ".";
+    }
+
+    private static string FormatSize(long bytes)
+    {
+        return bytes >= 1_000_000
+            ? $"{bytes / 1_000_000.0:0.#} MB"
+            : $"{bytes / 1000.0:0.#} KB";
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(DatabaseMode databaseMode, CancellationToken cancellationToken)
     {
         var managedDatabaseSelected = databaseMode == DatabaseMode.Managed;
@@ -142,9 +274,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         string? resolutionReport,
         CancellationToken cancellationToken)
     {
-        var why = resolutionReport is null
-            ? string.Empty
-            : " " + char.ToUpperInvariant(resolutionReport[0]) + resolutionReport[1..] + ".";
+        var why = Suffix(resolutionReport);
         if (_policy.Offline == true)
         {
             return Unusable(requirement,

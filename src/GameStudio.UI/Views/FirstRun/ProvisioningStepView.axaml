@@ -1,0 +1,73 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels.FirstRun"
+             x:Class="GameStudio.UI.Views.FirstRun.ProvisioningStepView"
+             x:DataType="vm:ProvisioningStepViewModel">
+  <StackPanel Spacing="14">
+
+    <TextBlock Text="Applying your setup"
+               Classes="sectionHeader" />
+
+    <StackPanel Spacing="6" IsVisible="{Binding IsRunning}">
+      <TextBlock Text="{Binding CurrentActivity}"
+                 Classes="fieldLabel"
+                 AutomationProperties.Name="Current activity" />
+      <ProgressBar IsIndeterminate="True"
+                   AutomationProperties.Name="Provisioning progress" />
+      <Button Content="Cancel"
+              Classes="secondary"
+              HorizontalAlignment="Left"
+              Command="{Binding $parent[Window].((vm:FirstRunWizardViewModel)DataContext).CancelProvisioningCommand}"
+              AutomationProperties.Name="Cancel provisioning" />
+    </StackPanel>
+
+    <ScrollViewer MaxHeight="220">
+      <ItemsControl ItemsSource="{Binding ProgressLines}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="x:String">
+            <TextBlock Text="{Binding}" Classes="dimText" TextWrapping="Wrap" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+
+    <StackPanel Spacing="8" IsVisible="{Binding FailureMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+      <TextBlock Text="{Binding FailedStep, StringFormat='Stopped at: {0}'}"
+                 Classes="errorText" />
+      <TextBlock Text="{Binding FailureMessage}"
+                 TextWrapping="Wrap"
+                 Classes="errorText" />
+      <Expander Header="Show the full diagnostics" IsExpanded="{Binding ShowDiagnostics, Mode=TwoWay}">
+        <TextBox Text="{Binding FailureDiagnostics}"
+                 IsReadOnly="True"
+                 TextWrapping="Wrap"
+                 AcceptsReturn="True"
+                 FontFamily="monospace"
+                 MinHeight="100"
+                 AutomationProperties.Name="Failure diagnostics" />
+      </Expander>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="Try again"
+                Classes="primary"
+                Command="{Binding $parent[Window].((vm:FirstRunWizardViewModel)DataContext).RetryProvisioningCommand}"
+                AutomationProperties.Name="Retry provisioning" />
+        <Button Content="Go back and change the choices"
+                Classes="secondary"
+                Command="{Binding $parent[Window].((vm:FirstRunWizardViewModel)DataContext).BackCommand}"
+                AutomationProperties.Name="Go back and change the choices" />
+      </StackPanel>
+      <TextBlock Text="Nothing half-finished is kept: a retry starts over from your confirmed choices."
+                 TextWrapping="Wrap"
+                 Classes="hintText" />
+    </StackPanel>
+
+    <StackPanel Spacing="8" IsVisible="{Binding IsCompleted}">
+      <TextBlock Text="Setup complete. EnJiin is ready to open."
+                 FontWeight="SemiBold" />
+      <TextBlock Text="Your choices are remembered; the same locations, components and database are used on every later launch."
+                 TextWrapping="Wrap"
+                 Classes="hintText" />
+    </StackPanel>
+
+  </StackPanel>
+</UserControl>

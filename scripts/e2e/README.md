@@ -3,13 +3,15 @@
 These scripts install real EnJiin packages on a real machine and drive
 the whole update promise with the headless CLI (ADR 0011):
 
-- `windows.ps1` - Windows x64, the primary target. Six scenarios.
+- `windows.ps1` - Windows x64, the primary target. Seven scenarios.
 - `linux.sh` - the AppImage flow, experimental.
 - `macos.sh` - the Setup.pkg flow, experimental.
 - `stub-postgres/` - the fake PostgreSQL tool set the catalog serves
-  (four tiny .NET executables named postgres, initdb, pg_ctl and psql
-  that answer exactly what EnJiin asks of them; they run on the test
-  machine only and never ship).
+  (five tiny .NET executables named postgres, initdb, pg_ctl, psql and
+  enjiin-stub-postgres that answer exactly what EnJiin asks of them -
+  including a minimal wire-protocol server the stub pg_ctl launches, so
+  the managed database and the real migrations run end to end; they run
+  on the test machine only and never ship).
 
 Nothing test-aware exists in the product: the scripts use only the
 shipped seams - the machine policy (feed redirect, catalog public key,
@@ -56,7 +58,15 @@ storage roots) and the CLI. Every run:
 5. **An unreachable feed is quiet.** With the feed pointed at a
    refused port, a 404 path and a non-routable address: `update check`
    exits 1 with one plain line, `diagnose` exits 0, nothing crashes.
-6. **Uninstall removes the app only.** The silent uninstall through
+6. **The unattended first run provisions a fresh machine.** With fresh
+   roots, `EnJiin --first-run --accept-defaults` (the documented
+   explicit consent) drives the first-run wizard's own view models
+   headlessly: the defaults are validated and applied, the component
+   downloads exactly once into the fresh store, the managed stub
+   database starts, the migrations apply, the bootstrap pointer pins
+   the roots and the settings record the completed first run; a second
+   run is a no-op that downloads nothing.
+7. **Uninstall removes the app only.** The silent uninstall through
    the Add/Remove Programs entry (Windows; removing the AppImage or
    the .app elsewhere) leaves the components byte-identical and the
    workspace in place.

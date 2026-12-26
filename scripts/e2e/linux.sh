@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The end-to-end update proof on Linux (experimental; ADR 0011).
 #
-# The same six scenarios as scripts/e2e/windows.ps1, adapted to how
+# The same seven scenarios as scripts/e2e/windows.ps1, adapted to how
 # EnJiin ships on Linux: the AppImage is both installer and
 # application, so "install" is running it once. The Windows-only parts
 # are reduced to their portable equivalents:
@@ -9,7 +9,13 @@
 #   4. Discovery through PATH (the registry candidate exists only on
 #      Windows); the pre-installed PostgreSQL is reused, nothing
 #      downloaded, nothing modified.
-#   6. Removing the AppImage (the uninstall equivalent on Linux)
+#   6. The unattended first run (--first-run --accept-defaults) runs
+#      the wizard's own view models headlessly against a fresh state:
+#      the component downloads with the command line as the explicit
+#      consent, the managed stub database starts, the migrations apply,
+#      the bootstrap pointer is written and the completed first run is
+#      recorded; a second run is a no-op that downloads nothing.
+#   7. Removing the AppImage (the uninstall equivalent on Linux)
 #      keeps the components, workspace and state.
 #
 # Requires sudo (the machine policy at /etc/enjiin/policy.json is the
@@ -75,7 +81,7 @@ new_stub_postgres() {
     mkdir -p "${output}/pgsql/bin"
     # enjiin-stub-postgres is the name the e2e builds' detect rule looks
     # for, so the PostgreSQL pre-installed on the runners never matches.
-    for tool in enjiin-stub-postgres initdb pg_ctl psql; do
+    for tool in enjiin-stub-postgres initdb pg_ctl psql postgres; do
         dotnet publish "${REPO_ROOT}/scripts/e2e/stub-postgres/StubPostgres.csproj" \
             -c Release -r linux-x64 --self-contained false \
             -p:AssemblyName="$tool" -p:StubPostgresVersion="$version" \
@@ -294,6 +300,12 @@ dump_diagnostics() {
     echo '[e2e] --- end diagnostics ----------------------------------------'
 }
 trap 'dump_diagnostics' ERR
+cleanup() {
+    # The unattended first run pins its roots in the shared bootstrap
+    # pointer; remove it so the machine is left as it was found.
+    rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/EnJiinData/bootstrap.json" 2>/dev/null || true
+}
+trap cleanup EXIT
 
 say 'installing squashfs-tools (the AppImage pack requirement)'
 if ! command -v mksquashfs >/dev/null; then
@@ -425,7 +437,53 @@ done
 say 'scenario 5 passed: refused, 404 and timeout feeds are quiet failures'
 
 # ----------------------------------------------------------------------
-# Scenario 6: removing the application keeps everything the user owns
+# Scenario 6: the unattended first run provisions a fresh machine.
+# ----------------------------------------------------------------------
+# --first-run --accept-defaults is the documented explicit consent: the
+# wizard's own view models run headlessly (no window), the defaults are
+# validated and applied, the offered component is downloaded with the
+# command line as the consent, the managed stub database starts and the
+# migrations apply - then the process exits.
+mark6=$(feed_mark)
+write_policy "$FEED_URL" "${WORK_DIR}/state-c" "${WORK_DIR}/components-c" "${WORK_DIR}/workspace-c"
+
+run_app --appimage-extract-and-run --first-run --accept-defaults
+grep -q 'set up with the default locations' "${WORK_DIR}/last-output.txt" \
+    || die 'the unattended first run did not report success'
+
+[ -f "${WORK_DIR}/state-c/settings.json" ] \
+    || die 'the first-run settings were not written'
+grep -q '"FirstRunCompleted": true' "${WORK_DIR}/state-c/settings.json" \
+    || die 'the first run was not recorded as completed'
+
+# The bootstrap pointer pins the resolved roots for every later launch
+# (the same anchor the GUI and the CLI read).
+ANCHOR="${XDG_DATA_HOME:-$HOME/.local/share}/EnJiinData"
+[ -f "${ANCHOR}/bootstrap.json" ] \
+    || die 'the bootstrap pointer was not written'
+grep -q "${WORK_DIR}/state-c" "${ANCHOR}/bootstrap.json" \
+    || die 'the bootstrap pointer does not name the state root'
+grep -q "${WORK_DIR}/components-c" "${ANCHOR}/bootstrap.json" \
+    || die 'the bootstrap pointer does not name the components root'
+
+# The component was fetched exactly once into the fresh store, and the
+# managed database cluster was initialized and stopped again.
+assert_feed_since "$mark6" 'stub-postgres' 1 'the unattended first run downloaded the component exactly once'
+ls "${WORK_DIR}/components-c/postgresql/17.12.0/pgsql/bin/enjiin-stub-postgres" >/dev/null 2>&1 \
+    || die 'the stub PostgreSQL was not installed into the components store'
+[ -f "${WORK_DIR}/state-c/database/cluster/PG_VERSION" ] \
+    || die 'the managed database cluster was not initialized'
+
+# A second run is a no-op: the settings exist, nothing downloads.
+mark6b=$(feed_mark)
+run_app --appimage-extract-and-run --first-run --accept-defaults
+grep -q 'nothing to do' "${WORK_DIR}/last-output.txt" \
+    || die 'the second unattended run did not report a no-op'
+assert_feed_since "$mark6b" 'stub-postgres' 0 'the second unattended run downloaded nothing'
+say 'scenario 6 passed: the unattended first run provisioned, recorded consent and no-opped the second time'
+
+# ----------------------------------------------------------------------
+# Scenario 7: removing the application keeps everything the user owns
 # (deleting the AppImage is the Linux uninstall).
 # ----------------------------------------------------------------------
 # The components tree legitimately grew in scenarios 2-3; the proof
@@ -436,6 +494,6 @@ rm -f "$APP_EXE"
 assert_same_tree "$before_removal" "${WORK_DIR}/components-a" 'the components after the removal'
 [ -f "${WORK_DIR}/workspace-a/marker.txt" ] \
     || die 'the workspace did not survive the removal'
-say 'scenario 6 passed: removing the AppImage removed the app only'
+say 'scenario 7 passed: removing the AppImage removed the app only'
 
 say 'ALL LINUX SCENARIOS PASSED'

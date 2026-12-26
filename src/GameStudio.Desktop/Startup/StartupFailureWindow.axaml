@@ -1,12 +1,18 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:startup="using:GameStudio.Desktop.Startup"
         x:Class="GameStudio.Desktop.Startup.StartupFailureWindow"
         Title="EnJiin cannot start"
-        Width="680" Height="640"
+        Width="680" Height="520"
         CanResize="True"
         ShowInTaskbar="True"
         WindowStartupLocation="CenterScreen">
+
+  <!-- The last-resort failure window for runs that failed before
+       anything could be reconfigured (another instance owns the
+       machine, no usable storage location): the stopped-at step, the
+       message, the redacted diagnostics with copy and open-logs.
+       Everything that can be fixed interactively opens the first-run
+       wizard's recovery entry instead. -->
 
   <Grid RowDefinitions="Auto,*,Auto" Margin="24">
     <StackPanel Grid.Row="0" Spacing="8">
@@ -21,47 +27,19 @@
     </StackPanel>
 
     <ScrollViewer Grid.Row="1" Margin="0,16">
-      <StackPanel Spacing="12">
-        <TextBox x:Name="DiagnosticsText"
-                 IsReadOnly="True"
-                 TextWrapping="Wrap"
-                 AcceptsReturn="True"
-                 FontFamily="monospace"
-                 MinHeight="120" />
-
-        <Expander Header="Fix and retry" IsExpanded="True">
-          <StackPanel Spacing="10" Margin="0,10,0,0" x:DataType="startup:StartupRecoveryViewModel">
-            <TextBlock TextWrapping="Wrap" Opacity="0.85"
-                       Text="Change how EnJiin reaches its database, point it at an existing PostgreSQL installation, then retry startup. Your choices are saved; no data is touched." />
-            <StackPanel Spacing="6">
-              <RadioButton x:Name="ManagedRadioButton"
-                           Content="Use the managed local database (requires PostgreSQL on this machine)"
-                           IsChecked="{Binding UseManagedDatabase, Mode=TwoWay}" />
-              <RadioButton x:Name="ExternalRadioButton"
-                           Content="Connect to an external PostgreSQL server (no local components needed)"
-                           IsChecked="{Binding UseExternalDatabase, Mode=TwoWay}" />
-            </StackPanel>
-            <TextBox x:Name="ExternalConnectionBox"
-                     PlaceholderText="External connection string, e.g. Host=localhost;Port=5432;Database=gamestudio;Username=postgres;Password=..."
-                     Text="{Binding ExternalConnectionString, Mode=TwoWay}"
-                     IsEnabled="{Binding UseExternalDatabase}" />
-            <TextBox x:Name="PostgresDirectoryBox"
-                     PlaceholderText="Existing PostgreSQL directory for the managed database (optional), e.g. C:\Program Files\PostgreSQL\17"
-                     Text="{Binding PostgresDirectory, Mode=TwoWay}"
-                     IsEnabled="{Binding UseManagedDatabase}" />
-            <Button x:Name="RetryButton"
-                    Content="Save and retry"
-                    Classes="accent"
-                    Click="OnSaveAndRetry" />
-          </StackPanel>
-        </Expander>
-      </StackPanel>
+      <TextBox x:Name="DiagnosticsText"
+               IsReadOnly="True"
+               TextWrapping="Wrap"
+               AcceptsReturn="True"
+               FontFamily="monospace"
+               MinHeight="120"
+               AutomationProperties.Name="Startup diagnostics" />
     </ScrollViewer>
 
     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="12">
-      <Button Content="Open logs" Click="OnOpenLogs" />
-      <Button Content="Copy diagnostics" Click="OnCopyDiagnostics" />
-      <Button Content="Close" Click="OnClose" IsDefault="True" />
+      <Button Content="Open logs" Click="OnOpenLogs" AutomationProperties.Name="Open the log folder" />
+      <Button Content="Copy diagnostics" Click="OnCopyDiagnostics" AutomationProperties.Name="Copy diagnostics" />
+      <Button Content="Close" Click="OnClose" IsDefault="True" AutomationProperties.Name="Close the window" />
     </StackPanel>
   </Grid>
 

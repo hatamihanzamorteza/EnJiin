@@ -114,11 +114,70 @@ https://github.com/hatamihanzamorteza/EnJiin/actions/runs/51929975471
   genuinely need a human: second-launch window focus, discovery
   against real installer layouts, and the service-state guard.
 
+## P2 - the first-run wizard with consent (R3)
+
+Status: code complete, tests green locally; CI evidence for the exact
+commit is appended below once the run lands.
+
+What a user sees now, in order: Welcome (what the wizard collects, that
+nothing downloads without consent) -> Storage locations (defaults
+pre-filled; each location is validated - writable, not inside the
+application folder, free space - and "Change..." opens the system
+picker; network and very-long-path choices warn but do not block) ->
+Components (one row per required component: found existing / will
+download with the exact size from the signed catalog / not needed in
+this configuration / not available; explicit consent checkbox per
+download; "Use an existing installation..."; inline offline-bundle
+import) -> Database (managed local PostgreSQL, or an external server
+whose connection string is tested before the step can finish and is
+stored only in the OS credential store) -> Provisioning (one progress
+line per startup step, cancel, retry, go back and change the choices,
+redacted failure diagnostics). The confirmed choices are persisted
+through the bootstrap pointer (`EnJiinData/bootstrap.json`), the
+settings file and the secret store, so the app and the CLI honour them
+on every later launch.
+
+The same screens open from the failure flow: the startup failure
+window's recovery panel (StartupRecoveryViewModel) is gone, folded
+into the wizard's recovery entry, which opens on the Components step
+with the stopped-at step, the message and the redacted diagnostics
+(with copy and open-logs) above every screen. The old
+StartupFailureWindow remains only for failures before anything could
+be reconfigured (another instance owns the machine, no usable storage);
+its behaviours and tests are carried by the wizard view-model tests
+and the DatabaseChoicePersister tests.
+
+- `--first-run --accept-defaults` is now a true unattended first run:
+  the wizard's own view models are driven headlessly (no window, no
+  display needed), the command line is the explicit consent to every
+  offered download, provisioning runs (components, managed database,
+  migrations) and the process exits 0 (1 on failure; "nothing to do"
+  exit 0 on an already-configured machine).
+- The stub PostgreSQL grew a minimal wire-protocol server (the stub
+  pg_ctl launches it, waits for readiness and stops it again): the
+  managed database and the real EF Core migrations now run end to end
+  in the e2e environment. Verified locally on Linux: the real
+  ManagedPostgresProvisioner, the real EF liveness probe and the real
+  guarded migrator all pass against the stub (the full transcript is
+  in the P1b e2e evidence pattern).
+- e2e scenario 6 (new): fresh roots, the unattended first run, the
+  settings record the completed first run, the bootstrap pointer pins
+  the roots, the component downloads exactly once, the managed
+  cluster is initialized, and a second run is a no-op with zero
+  downloads. Windows, Linux and macOS scripts all gained it; the
+  uninstall scenario is now 7.
+- Tests added: 12 first-run wizard view-model tests (the full journey,
+  consent, tested external connection string, validation rules,
+  bootstrap pointer, retry after going back, cancel, recovery entry),
+  6 DatabaseChoicePersister tests (the ported recovery behaviours),
+  4 PlanAsync tests in the Infrastructure suite, 5 headless-first-run
+  tests, 1 stub server proof run. All existing suites stay green
+  (569 tests locally).
+
 ## Next in this branch
 
-P2 (first-run wizard), P3 (Settings completion), P4 (release
-preflight and the draft-publish rehearsal), P5 (the ADR for the
-directory model, the macOS/Linux catalog questions, branding docs,
-licence notices) - each with CI green on all three OSes and its
-evidence recorded here.
+P3 (Settings completion), P4 (release preflight and the draft-publish
+rehearsal), P5 (the ADR for the directory model, the macOS/Linux
+catalog questions, branding docs, licence notices) - each with CI green
+on all three OSes and its evidence recorded here.
 

@@ -3,7 +3,7 @@ using GameStudio.Domain;
 using GameStudio.SharedKernel;
 using GameStudio.UI.ViewModels;
 using Xunit;
-using Platform = GameStudio.Domain.Platform;
+using GamePlatform = GameStudio.Domain.Platform;
 
 namespace GameStudio.UI.Tests;
 
@@ -132,8 +132,8 @@ public sealed class ProjectWizardViewModelTests
             platform.IsSelected = false;
         }
 
-        wizard.Technical.Platforms.First(option => option.Platform == Platform.Linux).IsSelected = true;
-        wizard.Technical.Platforms.First(option => option.Platform == Platform.Mobile).IsSelected = true;
+        wizard.Technical.Platforms.First(option => option.Platform == GamePlatform.Linux).IsSelected = true;
+        wizard.Technical.Platforms.First(option => option.Platform == GamePlatform.Mobile).IsSelected = true;
 
         // Advance to the review step and finish, as the view does.
         await wizard.NextCommand.ExecuteAsync(null);
@@ -161,7 +161,7 @@ public sealed class ProjectWizardViewModelTests
         Assert.Equal(DevelopmentComplexity.Medium, command.Complexity);
         Assert.Equal(VisualStyle.Other, command.VisualStyle);
         Assert.Equal("1080p at 60 FPS", command.TargetPerformance);
-        Assert.Equal(new[] { Platform.Linux, Platform.Mobile }, command.TargetPlatforms);
+        Assert.Equal(new[] { GamePlatform.Linux, GamePlatform.Mobile }, command.TargetPlatforms);
 
         Assert.NotNull(wizard.Result);
         Assert.Equal("My Game", wizard.Result.Project.Name);

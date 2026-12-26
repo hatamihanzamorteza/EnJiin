@@ -1,5 +1,5 @@
 using GameStudio.Domain;
-using Platform = GameStudio.Domain.Platform;
+using GamePlatform = GameStudio.Domain.Platform;
 
 namespace GameStudio.UI.ViewModels;
 
@@ -80,17 +80,17 @@ internal static class EnumText
         };
     }
 
-    public static string PlatformName(Platform value)
+    public static string PlatformName(GamePlatform value)
     {
         return value switch
         {
-            Platform.Windows => "Windows",
-            Platform.Linux => "Linux",
-            Platform.MacOS => "macOS",
-            Platform.PlayStation => "PlayStation",
-            Platform.Xbox => "Xbox",
-            Platform.NintendoSwitch => "Nintendo Switch",
-            Platform.Mobile => "Mobile",
+            GamePlatform.Windows => "Windows",
+            GamePlatform.Linux => "Linux",
+            GamePlatform.MacOS => "macOS",
+            GamePlatform.PlayStation => "PlayStation",
+            GamePlatform.Xbox => "Xbox",
+            GamePlatform.NintendoSwitch => "Nintendo Switch",
+            GamePlatform.Mobile => "Mobile",
             _ => "Web",
         };
     }

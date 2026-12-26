@@ -20,7 +20,13 @@
 #   5. An unreachable feed (connection refused, 404, timeout) is a quiet
 #      failure: the update command exits 1 with one plain line, the
 #      diagnostics exit 0, nothing crashes.
-#   6. Uninstalling removes the application and only the application:
+#   6. The unattended first run (--first-run --accept-defaults):
+#      the wizard's own view models run headlessly against a fresh
+#      state, download the component with the command line as the
+#      explicit consent, start the managed stub database, apply the
+#      migrations, write the bootstrap pointer and record the completed
+#      first run; a second run is a no-op that downloads nothing.
+#   7. Uninstalling removes the application and only the application:
 #      components, workspace and state stay exactly where they were.
 #
 # The run uses only the shipped seams: the machine policy (feed
@@ -71,7 +77,7 @@ function New-StubPostgres([string]$Version, [string]$OutputRoot) {
     New-Item -ItemType Directory -Force -Path $bin | Out-Null
     # enjiin-stub-postgres is the name the e2e builds' detect rule looks
     # for, so the PostgreSQL pre-installed on the runners never matches.
-    foreach ($tool in 'enjiin-stub-postgres', 'initdb', 'pg_ctl', 'psql') {
+    foreach ($tool in 'enjiin-stub-postgres', 'initdb', 'pg_ctl', 'psql', 'postgres') {
         dotnet publish (Join-Path $RepoRoot 'scripts/e2e/stub-postgres/StubPostgres.csproj') `
             -c Release -r win-x64 --self-contained false `
             "-p:AssemblyName=$tool" "-p:StubPostgresVersion=$Version" `
@@ -486,7 +492,52 @@ try {
     Say 'scenario 5 passed: refused, 404 and timeout feeds are quiet failures'
 
     # ------------------------------------------------------------------
-    # Scenario 6: uninstall keeps everything the user owns.
+    # Scenario 6: the unattended first run provisions a fresh machine.
+    # ------------------------------------------------------------------
+    # --first-run --accept-defaults is the documented explicit consent:
+    # the wizard's own view models run headlessly (no window), the
+    # defaults are validated and applied, the offered component is
+    # downloaded with the command line as the consent, the managed
+    # database starts and the migrations apply - then the process
+    # exits. Everything lands on disk under the policy-pinned roots.
+    $mark6 = FeedMark
+    Write-Policy $FeedUrl `
+        (Join-Path $WorkDir 'state-c') (Join-Path $WorkDir 'components-c') (Join-Path $WorkDir 'workspace-c')
+
+    $firstRun = Invoke-App @('--first-run', '--accept-defaults')
+    Assert-True ($firstRun.Output -match 'set up with the default locations') 'the unattended first run did not report success'
+
+    $settingsC = Join-Path $WorkDir 'state-c\settings.json'
+    Assert-True (Test-Path $settingsC) 'the first-run settings were not written'
+    Assert-True ((Get-Content -LiteralPath $settingsC -Raw) -match '"FirstRunCompleted":\s*true') 'the first run was not recorded as completed'
+
+    # The bootstrap pointer pins the resolved roots for every later
+    # launch (the same anchor the GUI and the CLI read).
+    $anchor = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'EnJiinData'
+    $bootstrap = Join-Path $anchor 'bootstrap.json'
+    Assert-True (Test-Path $bootstrap) 'the bootstrap pointer was not written'
+    $bootstrapText = Get-Content -LiteralPath $bootstrap -Raw
+    Assert-True ($bootstrapText -match [regex]::Escape((Join-Path $WorkDir 'state-c'))) 'the bootstrap pointer does not name the state root'
+    Assert-True ($bootstrapText -match [regex]::Escape((Join-Path $WorkDir 'components-c'))) 'the bootstrap pointer does not name the components root'
+
+    # The component was fetched exactly once into the fresh store.
+    Assert-FeedSince $mark6 'stub-postgres' 1 'the unattended first run downloaded the component exactly once'
+    $stubExe = Get-ChildItem (Join-Path $WorkDir 'components-c') -Recurse -Filter 'enjiin-stub-postgres.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+    Assert-True ($null -ne $stubExe) 'the stub PostgreSQL was not installed into the components store'
+
+    # The managed database ran: the cluster directory exists and the
+    # server was stopped again on exit.
+    Assert-True (Test-Path (Join-Path $WorkDir 'state-c\database\cluster\PG_VERSION')) 'the managed database cluster was not initialized'
+
+    # A second run is a no-op: the settings exist, nothing downloads.
+    $mark6b = FeedMark
+    $secondRun = Invoke-App @('--first-run', '--accept-defaults')
+    Assert-True ($secondRun.Output -match 'nothing to do') 'the second unattended run did not report a no-op'
+    Assert-FeedSince $mark6b 'stub-postgres' 0 'the second unattended run downloaded nothing'
+    Say 'scenario 6 passed: the unattended first run provisioned, recorded consent and no-opped the second time'
+
+    # ------------------------------------------------------------------
+    # Scenario 7: uninstall keeps everything the user owns.
     # ------------------------------------------------------------------
     # The components tree legitimately grew in scenarios 2-3; the proof
     # is that the removal does not change it, so the baseline is taken
@@ -508,9 +559,9 @@ try {
     Assert-True (-not (Test-Path $script:AppExe)) 'the application was not removed by the uninstall'
     Assert-SameTree $beforeRemoval (Join-Path $WorkDir 'components-a') 'the components after the uninstall'
     Assert-True (Test-Path (Join-Path $WorkDir 'workspace-a\marker.txt')) 'the workspace did not survive the uninstall'
-    Say 'scenario 6 passed: uninstall removed the app only'
+    Say 'scenario 7 passed: uninstall removed the app only'
 
-    Say 'ALL SIX SCENARIOS PASSED'
+    Say 'ALL SEVEN SCENARIOS PASSED'
     exit 0
 } catch {
     Dump-Diagnostics
@@ -521,6 +572,12 @@ try {
     }
     if ($script:PolicyFile -and (Test-Path $script:PolicyFile)) {
         Remove-Item -LiteralPath $script:PolicyFile -Force -ErrorAction SilentlyContinue
+    }
+    # The unattended first run pins its roots in the shared bootstrap
+    # pointer; remove it so the machine is left as it was found.
+    $bootstrapPointer = Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'EnJiinData') 'bootstrap.json'
+    if (Test-Path $bootstrapPointer) {
+        Remove-Item -LiteralPath $bootstrapPointer -Force -ErrorAction SilentlyContinue
     }
     Remove-Item -LiteralPath 'HKLM:\SOFTWARE\PostgreSQL\Installations\e2e-stub' -Recurse -Force -ErrorAction SilentlyContinue
     git -C $RepoRoot checkout -- $ManifestPath 2>$null

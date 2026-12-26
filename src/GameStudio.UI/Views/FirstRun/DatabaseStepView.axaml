@@ -1,0 +1,38 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels.FirstRun"
+             x:Class="GameStudio.UI.Views.FirstRun.DatabaseStepView"
+             x:DataType="vm:DatabaseStepViewModel">
+  <StackPanel Spacing="14">
+
+    <TextBlock Text="How should EnJiin reach its database?"
+               Classes="sectionHeader" />
+
+    <RadioButton IsChecked="{Binding UseManaged}"
+                 AutomationProperties.Name="Use the managed local database">
+      <TextBlock Text="Use the managed local database - a private PostgreSQL instance EnJiin owns and starts on demand. Needs the PostgreSQL component (see the previous step)."
+                 TextWrapping="Wrap" />
+    </RadioButton>
+
+    <RadioButton IsChecked="{Binding UseExternal}"
+                 AutomationProperties.Name="Connect to an external PostgreSQL server">
+      <TextBlock Text="Connect to an external PostgreSQL server you already run - EnJiin needs no components at all for it."
+                 TextWrapping="Wrap" />
+    </RadioButton>
+
+    <StackPanel Spacing="8" IsVisible="{Binding UseExternal}">
+      <TextBlock Text="External connection string" Classes="fieldLabel" />
+      <TextBox Text="{Binding ExternalConnectionString}"
+               PlaceholderText="Host=localhost;Port=5432;Database=gamestudio;Username=enjiin;Password=..."
+               AutomationProperties.AutomationId="FirstRun.ExternalConnectionString"
+               AutomationProperties.Name="External connection string" />
+      <TextBlock Text="The string is tested before this step can finish, and stored in the operating system's credential store - never in a plain-text file."
+                 TextWrapping="Wrap"
+                 Classes="hintText" />
+      <TextBlock Text="Testing the connection..."
+                 Classes="hintText"
+                 IsVisible="{Binding IsTesting}" />
+    </StackPanel>
+
+  </StackPanel>
+</UserControl>

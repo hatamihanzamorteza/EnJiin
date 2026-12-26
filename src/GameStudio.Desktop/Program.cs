@@ -2,17 +2,19 @@ using Avalonia;
 using Avalonia.Controls;
 using GameStudio.Desktop;
 using GameStudio.Desktop.Cli;
+using GameStudio.Desktop.FirstRun;
 using Velopack;
 
 namespace GameStudio.Desktop;
 
 /// <summary>
 /// Process entry point of the EnJiin desktop client. The same
-/// executable is also the command line: <c>components</c> and
-/// <c>diagnose</c> subcommands run headlessly and exit (see
-/// <see cref="CliProgram"/>); run modifiers
-/// (<c>--first-run --accept-defaults</c>, <c>--offline</c>) adjust the
-/// GUI startup.
+/// executable is also the command line: <c>components</c>,
+/// <c>update</c> and <c>diagnose</c> subcommands run headlessly and exit
+/// (see <see cref="CliProgram"/>); <c>--first-run --accept-defaults</c>
+/// runs the unattended first run and exits (see
+/// <see cref="HeadlessFirstRun"/>); <c>--offline</c> adjusts the GUI
+/// startup.
 /// </summary>
 public static class Program
 {
@@ -40,6 +42,15 @@ public static class Program
 
         Options = LaunchOptions.Parse(args);
 
+        // The unattended first run: the command line is the explicit
+        // consent, so the wizard's view models run headlessly and the
+        // process exits when provisioning finishes. Scripts and CI use
+        // it; a desktop session is never needed.
+        if (Options.AcceptDefaultsSilently)
+        {
+            return HeadlessFirstRun.RunAsync(Options.Offline).GetAwaiter().GetResult();
+        }
+
         BuildAvaloniaApp()
             .StartWithClassicDesktopLifetime(args, ShutdownMode.OnMainWindowClose);
         return 0;
@@ -55,7 +66,7 @@ public static class Program
 /// <summary>
 /// Run modifiers for the GUI startup, parsed from the command line.
 /// </summary>
-/// <param name="AcceptDefaultsSilently">From <c>--first-run --accept-defaults</c>: a first run writes the defaults without interaction.</param>
+/// <param name="AcceptDefaultsSilently">From <c>--first-run --accept-defaults</c>: the wizard's view models run unattended and the process exits (0 set up or already set up, 1 failed).</param>
 /// <param name="Offline">From <c>--offline</c>: this session attempts no network access (mirrors the machine policy's offline mode for one run).</param>
 internal sealed record LaunchOptions(
     bool AcceptDefaultsSilently = false,

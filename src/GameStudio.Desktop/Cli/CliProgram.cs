@@ -328,20 +328,14 @@ public static class CliProgram
 
     private static CliServices BuildServices()
     {
-        var manifest = LoadEmbeddedManifest();
         var settings = LoadSettings();
         var policy = MachinePolicy.Load();
 
-        var service = new ComponentService(
-            manifest,
-            CatalogFeed.CreateLoader(policy),
-            new Ed25519CatalogVerifier(ReconcileComponentsStep.ResolveCatalogPublicKey(policy)),
-            settings.ComponentsRoot,
-            policy,
-            new SystemProcessRunner(),
-            new GameStudio.Components.Resolution.PathCandidateExpander(
-                new WindowsRegistryLookup()),
-            ReconcileComponentsStep.MergeUserPaths(settings.Settings, policy));
+        // The same component service the startup pipeline builds: the
+        // embedded manifest, the policy's catalog source and trust root,
+        // the same path merging - so the CLI's view of the machine can
+        // never disagree with the GUI's.
+        var service = ComponentServiceBuilder.Build(settings.ComponentsRoot, settings.Settings, policy);
 
         return new CliServices(service) { StateRoot = settings.StateRoot };
     }
@@ -368,21 +362,6 @@ public static class CliProgram
             settings,
             StateRoot: stateRoot,
             ComponentsRoot: componentsRoot);
-    }
-
-    private static RequirementsManifest LoadEmbeddedManifest()
-    {
-        var assembly = typeof(ReconcileComponentsStep).Assembly;
-        var resourceName = assembly.GetManifestResourceNames()
-            .FirstOrDefault(name => name.EndsWith("components.manifest.json", StringComparison.Ordinal));
-        if (resourceName is null)
-        {
-            throw new InvalidOperationException("The embedded requirements manifest is missing from this build.");
-        }
-
-        using var stream = assembly.GetManifestResourceStream(resourceName)!;
-        using var reader = new StreamReader(stream);
-        return RequirementsManifest.Parse(reader.ReadToEnd());
     }
 
     private static long? DirectorySize(string? path)

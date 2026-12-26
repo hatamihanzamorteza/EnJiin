@@ -71,7 +71,7 @@ new_stub_postgres() {
     mkdir -p "${output}/pgsql/bin"
     # enjiin-stub-postgres is the name the e2e builds' detect rule looks
     # for, so the PostgreSQL pre-installed on the runners never matches.
-    for tool in enjiin-stub-postgres initdb pg_ctl psql; do
+    for tool in enjiin-stub-postgres initdb pg_ctl psql postgres; do
         dotnet publish "${REPO_ROOT}/scripts/e2e/stub-postgres/StubPostgres.csproj" \
             -c Release -r "$RID" --self-contained false \
             -p:AssemblyName="$tool" -p:StubPostgresVersion="$version" \
@@ -268,6 +268,9 @@ wait_app_version() {
 cleanup() {
     if [ -n "$FEED_PROCESS" ]; then kill "$FEED_PROCESS" 2>/dev/null || true; fi
     sudo rm -f "$POLICY_FILE" 2>/dev/null || true
+    # The unattended first run pins its roots in the shared bootstrap
+    # pointer; remove it so the machine is left as it was found.
+    rm -f "$HOME/Library/Application Support/EnJiinData/bootstrap.json" 2>/dev/null || true
     git -C "$REPO_ROOT" checkout -- src/GameStudio.Desktop/components.manifest.json 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -420,7 +423,53 @@ done
 say 'scenario 5 passed: refused, 404 and timeout feeds are quiet failures'
 
 # ----------------------------------------------------------------------
-# Scenario 6: removing the application keeps everything the user owns
+# Scenario 6: the unattended first run provisions a fresh machine.
+# ----------------------------------------------------------------------
+# --first-run --accept-defaults is the documented explicit consent: the
+# wizard's own view models run headlessly (no window), the defaults are
+# validated and applied, the offered component is downloaded with the
+# command line as the consent, the managed stub database starts and the
+# migrations apply - then the process exits.
+mark6=$(feed_mark)
+write_policy "$FEED_URL" "${WORK_DIR}/state-c" "${WORK_DIR}/components-c" "${WORK_DIR}/workspace-c"
+
+run_app --first-run --accept-defaults
+grep -q 'set up with the default locations' "${WORK_DIR}/last-output.txt" \
+    || die 'the unattended first run did not report success'
+
+[ -f "${WORK_DIR}/state-c/settings.json" ] \
+    || die 'the first-run settings were not written'
+grep -q '"FirstRunCompleted": true' "${WORK_DIR}/state-c/settings.json" \
+    || die 'the first run was not recorded as completed'
+
+# The bootstrap pointer pins the resolved roots for every later launch
+# (the same anchor the GUI and the CLI read).
+ANCHOR="$HOME/Library/Application Support/EnJiinData"
+[ -f "${ANCHOR}/bootstrap.json" ] \
+    || die 'the bootstrap pointer was not written'
+grep -q "${WORK_DIR}/state-c" "${ANCHOR}/bootstrap.json" \
+    || die 'the bootstrap pointer does not name the state root'
+grep -q "${WORK_DIR}/components-c" "${ANCHOR}/bootstrap.json" \
+    || die 'the bootstrap pointer does not name the components root'
+
+# The component was fetched exactly once into the fresh store, and the
+# managed database cluster was initialized and stopped again.
+assert_feed_since "$mark6" 'stub-postgres' 1 'the unattended first run downloaded the component exactly once'
+ls "${WORK_DIR}/components-c/postgresql/17.12.0/pgsql/bin/enjiin-stub-postgres" >/dev/null 2>&1 \
+    || die 'the stub PostgreSQL was not installed into the components store'
+[ -f "${WORK_DIR}/state-c/database/cluster/PG_VERSION" ] \
+    || die 'the managed database cluster was not initialized'
+
+# A second run is a no-op: the settings exist, nothing downloads.
+mark6b=$(feed_mark)
+run_app --first-run --accept-defaults
+grep -q 'nothing to do' "${WORK_DIR}/last-output.txt" \
+    || die 'the second unattended run did not report a no-op'
+assert_feed_since "$mark6b" 'stub-postgres' 0 'the second unattended run downloaded nothing'
+say 'scenario 6 passed: the unattended first run provisioned, recorded consent and no-opped the second time'
+
+# ----------------------------------------------------------------------
+# Scenario 7: removing the application keeps everything the user owns
 # (removing the .app is the macOS uninstall).
 # ----------------------------------------------------------------------
 # The components tree legitimately grew in scenarios 2-3; the proof
@@ -431,6 +480,6 @@ sudo rm -rf /Applications/EnJiin.app
 assert_same_tree "$before_removal" "${WORK_DIR}/components-a" 'the components after the removal'
 [ -f "${WORK_DIR}/workspace-a/marker.txt" ] \
     || die 'the workspace did not survive the removal'
-say 'scenario 6 passed: removing the .app removed the app only'
+say 'scenario 7 passed: removing the .app removed the app only'
 
 say 'ALL MACOS SCENARIOS PASSED'

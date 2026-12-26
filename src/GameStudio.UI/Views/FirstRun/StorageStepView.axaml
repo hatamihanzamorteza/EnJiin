@@ -1,0 +1,83 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels.FirstRun"
+             x:Class="GameStudio.UI.Views.FirstRun.StorageStepView"
+             x:DataType="vm:StorageStepViewModel">
+  <StackPanel Spacing="16">
+
+    <TextBlock Text="Where should EnJiin keep its data?"
+               Classes="sectionHeader" />
+    <TextBlock Text="Each location is checked when you move on: it must be writable, must not be inside the application folder (an update would destroy it), and should have enough free space. The choices are remembered in a pointer file outside the application folder, so both the app and the command line honour them on every later launch."
+               TextWrapping="Wrap" />
+
+    <StackPanel Spacing="4">
+      <TextBlock Text="State - settings, logs, credentials and the managed database" Classes="fieldLabel" />
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBox Grid.Column="0"
+                 x:Name="StateRootBox"
+                 Text="{Binding StateRoot}"
+                 AutomationProperties.AutomationId="FirstRun.StateRoot"
+                 AutomationProperties.Name="State location" />
+        <Button Grid.Column="1"
+                Content="Change..."
+                Classes="secondary"
+                Margin="8,0,0,0"
+                Command="{Binding ChangeStateRootCommand}"
+                AutomationProperties.AutomationId="FirstRun.StateRoot.Change"
+                AutomationProperties.Name="Change the state location" />
+      </Grid>
+      <TextBlock Text="Default: your user profile. Nothing here is visible to other accounts of this machine."
+                 Classes="hintText" />
+    </StackPanel>
+
+    <StackPanel Spacing="4">
+      <TextBlock Text="Components - the managed component store" Classes="fieldLabel" />
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBox Grid.Column="0"
+                 x:Name="ComponentsRootBox"
+                 Text="{Binding ComponentsRoot}"
+                 AutomationProperties.AutomationId="FirstRun.ComponentsRoot"
+                 AutomationProperties.Name="Components location" />
+        <Button Grid.Column="1"
+                Content="Change..."
+                Classes="secondary"
+                Margin="8,0,0,0"
+                Command="{Binding ChangeComponentsRootCommand}"
+                AutomationProperties.AutomationId="FirstRun.ComponentsRoot.Change"
+                AutomationProperties.Name="Change the components location" />
+      </Grid>
+      <TextBlock Text="Downloaded components live here, outside the application folder, so they survive updates."
+                 Classes="hintText" />
+    </StackPanel>
+
+    <StackPanel Spacing="4">
+      <TextBlock Text="Projects - the generated game projects" Classes="fieldLabel" />
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBox Grid.Column="0"
+                 x:Name="WorkspaceRootBox"
+                 Text="{Binding WorkspaceRoot}"
+                 AutomationProperties.AutomationId="FirstRun.WorkspaceRoot"
+                 AutomationProperties.Name="Projects location" />
+        <Button Grid.Column="1"
+                Content="Change..."
+                Classes="secondary"
+                Margin="8,0,0,0"
+                Command="{Binding ChangeWorkspaceRootCommand}"
+                AutomationProperties.AutomationId="FirstRun.WorkspaceRoot.Change"
+                AutomationProperties.Name="Change the projects location" />
+      </Grid>
+      <TextBlock Text="The default is a folder named EnJiin Projects in your home directory."
+                 Classes="hintText" />
+    </StackPanel>
+
+    <ItemsControl ItemsSource="{Binding Warnings}"
+                  IsVisible="{Binding HasWarnings}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate>
+          <TextBlock Text="{Binding}" Classes="hintText" TextWrapping="Wrap" />
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+  </StackPanel>
+</UserControl>

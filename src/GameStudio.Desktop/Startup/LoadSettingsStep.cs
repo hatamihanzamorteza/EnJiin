@@ -7,9 +7,11 @@ namespace GameStudio.Desktop.Startup;
 /// <summary>
 /// Loads the settings from the state root, running the first-run defaults
 /// (and the one-time migration of pre-2.0 settings) when no settings file
-/// exists yet. The interactive first-run wizard layers on top of this step
-/// in the UI phase; this step guarantees a usable settings object exists
-/// either way.
+/// exists yet. The interactive first-run wizard opens after this step and
+/// persists the confirmed choices itself; the unattended
+/// <c>--first-run --accept-defaults</c> mode writes the defaults here as
+/// its explicit consent. Either way a usable settings object exists in
+/// the startup context.
 /// </summary>
 public sealed class LoadSettingsStep(
     Func<string, ISettingsService> settingsFactory,
@@ -58,10 +60,11 @@ public sealed class LoadSettingsStep(
         context.IsFirstRun = !settings.Exists();
         if (context.IsFirstRun && !acceptDefaultsSilently)
         {
-            // The interactive wizard (later phase) takes over from here;
-            // for now the default choice is recorded so the app can also
-            // start headlessly in tests and CI.
-            context.Log("INFO", "First run detected; applying default settings.");
+            // The interactive first-run wizard takes over from here: it
+            // collects explicit consent for every location and download,
+            // and its database step persists the confirmed choices. Only
+            // the unattended mode below writes defaults itself.
+            context.Log("INFO", "First run detected; opening the setup wizard.");
         }
 
         var loaded = settings.Load();
@@ -87,9 +90,12 @@ public sealed class LoadSettingsStep(
             }
         }
 
-        if (context.IsFirstRun)
+        if (context.IsFirstRun && acceptDefaultsSilently)
         {
-            settings.Save(loaded);
+            // --first-run --accept-defaults is the explicit consent of an
+            // unattended run: the defaults are written and the wizard
+            // never reappears for them.
+            settings.Save(loaded with { FirstRunCompleted = true });
         }
 
         context.Settings = loaded;

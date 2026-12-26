@@ -59,7 +59,7 @@ EnJiin update download            # fetch the newest release of the channel
 EnJiin update apply [--no-restart]# apply it, restarting or on the next exit
 EnJiin update status              # installed version, channel, mode, last check
 EnJiin diagnose                   # versions, storage, policy, component status, update state, log path
-EnJiin --first-run --accept-defaults    # unattended install (default choices, no dialogs)
+EnJiin --first-run --accept-defaults    # unattended first run: the setup wizard's own view models run headlessly with the defaults (the command line is the explicit consent), provisions storage, components and the database, then exits; exit 0 when set up or already set up, 1 when it failed
 EnJiin --offline                        # no network this session
 ```
 

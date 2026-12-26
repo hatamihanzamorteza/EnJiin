@@ -1,0 +1,113 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:GameStudio.UI.ViewModels.FirstRun"
+             x:Class="GameStudio.UI.Views.FirstRun.ComponentsStepView"
+             x:DataType="vm:ComponentsStepViewModel">
+  <StackPanel Spacing="14">
+
+    <TextBlock Text="What this build needs"
+               Classes="sectionHeader" />
+    <TextBlock Text="Everything already on this machine is found and reused - nothing is downloaded twice. A download only starts after you tick its checkbox and finish this wizard."
+               TextWrapping="Wrap" />
+
+    <TextBlock Text="{Binding ErrorContext}"
+               TextWrapping="Wrap"
+               Classes="errorText"
+               IsVisible="{Binding ErrorContext, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+    <TextBlock Text="Checking what this machine already has..."
+               Classes="hintText"
+               IsVisible="{Binding IsBusy}" />
+
+    <ItemsControl ItemsSource="{Binding Rows}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:ComponentPlanRow">
+          <Border Classes="card" Padding="12" Margin="0,0,0,10">
+            <StackPanel Spacing="8">
+
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+                <TextBlock Grid.Column="0"
+                           Text="{Binding Id}"
+                           FontWeight="SemiBold"
+                           AutomationProperties.Name="Component name" />
+                <Border Grid.Column="1" Classes="badge" Margin="10,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding StateText}" />
+                </Border>
+                <TextBlock Grid.Column="2"
+                           Text="{Binding SizeText}"
+                           Margin="10,0,0,0"
+                           Classes="dimText"
+                           VerticalAlignment="Center" />
+              </Grid>
+
+              <TextBlock Text="{Binding Message}"
+                         TextWrapping="Wrap"
+                         Classes="dimText" />
+
+              <CheckBox IsChecked="{Binding DownloadConsented}"
+                        Content="{Binding DownloadLabel}"
+                        IsVisible="{Binding CanDownload}"
+                        AutomationProperties.Name="Consent to the download of this component" />
+
+              <Button Content="Use an existing installation..."
+                      Classes="secondary"
+                      HorizontalAlignment="Left"
+                      IsVisible="{Binding RequiresChoice}"
+                      Command="{Binding $parent[UserControl].((vm:ComponentsStepViewModel)DataContext).UseExistingCommand}"
+                      CommandParameter="{Binding}"
+                      AutomationProperties.Name="Point at an existing installation of this component" />
+
+              <TextBlock Text="{Binding ChoiceSummary}"
+                         TextWrapping="Wrap"
+                         Classes="hintText" />
+
+              <Button Content="Import an offline bundle..."
+                      Classes="flat"
+                      HorizontalAlignment="Left"
+                      IsVisible="{Binding !IsImporting}"
+                      Command="{Binding $parent[UserControl].((vm:ComponentsStepViewModel)DataContext).ToggleImportCommand}"
+                      CommandParameter="{Binding}"
+                      AutomationProperties.Name="Open the offline import form of this component" />
+
+              <StackPanel Spacing="8" IsVisible="{Binding IsImporting}">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBox Grid.Column="0"
+                           Text="{Binding ImportPath}"
+                           PlaceholderText="The .zip bundle file"
+                           AutomationProperties.Name="Offline bundle file" />
+                  <Button Grid.Column="1"
+                          Content="Browse..."
+                          Classes="secondary"
+                          Margin="8,0,0,0"
+                          Command="{Binding $parent[UserControl].((vm:ComponentsStepViewModel)DataContext).BrowseImportCommand}"
+                          CommandParameter="{Binding}"
+                          AutomationProperties.Name="Browse for the offline bundle" />
+                </Grid>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                  <TextBox Grid.Column="0"
+                           Text="{Binding ImportVersion}"
+                           PlaceholderText="Version, e.g. 17.5.0"
+                           AutomationProperties.Name="Offline bundle version" />
+                  <TextBox Grid.Column="1"
+                           Text="{Binding ImportEntryPoint}"
+                           PlaceholderText="Entry point (blank = postgres)"
+                           AutomationProperties.Name="Offline bundle entry point" />
+                </Grid>
+                <Button Content="Import the bundle"
+                        Classes="primary"
+                        HorizontalAlignment="Left"
+                        Command="{Binding $parent[UserControl].((vm:ComponentsStepViewModel)DataContext).ConfirmImportCommand}"
+                        CommandParameter="{Binding}"
+                        AutomationProperties.Name="Import the offline bundle" />
+              </StackPanel>
+
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <TextBlock Text="{Binding StatusMessage}" Classes="statusText" />
+
+  </StackPanel>
+</UserControl>
