@@ -33,3 +33,8 @@ logs/
 
 # NuGet
 *.nupkg
+
+# Local release tooling output
+.catalog-cache/
+release-notes.md
+releases/

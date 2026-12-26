@@ -2,6 +2,7 @@ using GameStudio.Domain;
 using GameStudio.SharedKernel;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using Platform = GameStudio.Domain.Platform;
 
 namespace GameStudio.Application.Tests;
 
@@ -101,7 +102,8 @@ public sealed class ProjectManagementServiceTests
         // Arrange
         ProjectManagementService service = CreateService();
         CreateProjectCommand command = TestData.CreateProjectCommand(name: " ")
-            with { TargetPlatforms = Array.Empty<Platform>() };
+            with
+        { TargetPlatforms = Array.Empty<Platform>() };
 
         // Act
         Result<CreatedProjectResult> result = await service.CreateProjectAsync(command, CancellationToken.None);

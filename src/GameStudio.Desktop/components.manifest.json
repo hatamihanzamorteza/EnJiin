@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 2,
+  "requirements": [
+    {
+      "id": "postgresql",
+      "kind": "service",
+      "range": ">=16.4",
+      "required": true,
+      "condition": "managed-database",
+      "description": "The database that stores projects, characters and world entries. The managed local instance runs it without any setup; only needed when the managed database is selected.",
+      "detect": {
+        "windows": {
+          "executableName": "postgres",
+          "pathCandidates": [
+            "registry:postgresql",
+            "%ProgramFiles%\\PostgreSQL\\*\\bin",
+            "%ProgramFiles(x86)%\\PostgreSQL\\*\\bin"
+          ],
+          "versionArguments": [ "--version" ],
+          "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"
+        },
+        "linux": {
+          "executableName": "postgres",
+          "pathCandidates": [
+            "/usr/lib/postgresql/*/bin",
+            "/usr/pgsql-*/bin"
+          ],
+          "versionArguments": [ "--version" ],
+          "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"
+        },
+        "osx": {
+          "executableName": "postgres",
+          "pathCandidates": [
+            "/Applications/Postgres.app/Contents/Versions/*/bin",
+            "/opt/homebrew/opt/postgresql@*/bin",
+            "/usr/local/opt/postgresql@*/bin"
+          ],
+          "versionArguments": [ "--version" ],
+          "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"
+        }
+      },
+      "healthCheck": { "path": "bin/pg_ctl", "arguments": [ "--version" ] }
+    }
+  ]
+}

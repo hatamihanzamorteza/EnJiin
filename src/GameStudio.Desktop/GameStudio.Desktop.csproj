@@ -6,22 +6,47 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <IsPackable>false</IsPackable>
+    <AssemblyName>EnJiin</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 
   <ItemGroup>
     <None Include="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="appsettings.Development.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="app.manifest" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="components.manifest.json" />
+  </ItemGroup>
+
+  <!-- The placeholder icon set (png for Linux/AppImage and the window, ico
+       for Windows, icns for macOS) ships with the app and is passed to vpk
+       at pack time. Clearly flagged placeholder art; replace before any
+       public release (scripts/make_icons.py regenerates it). -->
+  <ItemGroup>
+    <Content Include="assets\enjiin-icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="assets\enjiin-icon-256.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The markdown templates ship with the application next to the
+       executable, so an installed app finds them without a working
+       directory. Versioned with the app and replaced by updates. -->
+  <ItemGroup>
+    <Content Include="..\..\templates\**\*.*"
+             Link="templates\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" />
+    <PackageReference Include="Velopack" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\GameStudio.Application\GameStudio.Application.csproj" />
     <ProjectReference Include="..\GameStudio.Infrastructure\GameStudio.Infrastructure.csproj" />
     <ProjectReference Include="..\GameStudio.Persistence\GameStudio.Persistence.csproj" />
+    <ProjectReference Include="..\GameStudio.Platform\GameStudio.Platform.csproj" />
     <ProjectReference Include="..\GameStudio.UI\GameStudio.UI.csproj" />
   </ItemGroup>
 

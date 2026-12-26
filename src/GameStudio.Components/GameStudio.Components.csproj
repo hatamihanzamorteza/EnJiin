@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The component subsystem: the requirements manifest, the signed
+       catalog model, the managed component store, acquisition (download,
+       verify, stage, atomically install) and resolution (policy pin,
+       user path, managed store, system discovery).
+
+       Depends only on GameStudio.Platform and the BCL on purpose: this
+       library decides whether downloads are trustworthy, so its own
+       dependency surface has to be trivially auditable. Catalog
+       signature verification is an interface here; the Ed25519 adapter
+       lives in GameStudio.Infrastructure. -->
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameStudio.Platform\GameStudio.Platform.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -38,4 +38,12 @@ internal sealed class InMemorySettingsService : ISettingsService
         Current = settings;
         Saved = settings;
     }
+
+    /// <inheritdoc />
+    public bool Exists()
+    {
+        return _exists;
+    }
+
+    private bool _exists = true;
 }

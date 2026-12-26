@@ -1,5 +1,6 @@
 using GameStudio.Domain;
 using GameStudio.SharedKernel;
+using GamePlatform = GameStudio.Domain.Platform;
 
 namespace GameStudio.Infrastructure.Tests;
 
@@ -41,7 +42,7 @@ internal static class TestData
             VisualStyle.Stylized,
             "Teenagers and adults",
             "1080p at 60 FPS",
-            [Platform.Windows, Platform.Linux],
+            [GamePlatform.Windows, GamePlatform.Linux],
             DisplayName,
             Now);
     }

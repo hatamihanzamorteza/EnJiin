@@ -87,3 +87,17 @@ The design decisions that make the addition incremental:
 When these features arrive they will be introduced as separate
 modules behind interfaces, with their own configuration sections,
 their own tests and no changes to the domain model.
+
+## Component kinds (Phase 2 groundwork)
+
+The component subsystem's `ComponentKind` today uses `service`
+(PostgreSQL). The taxonomy for the AI extensions is already shaped:
+`runtime` (a .NET or native runtime), `service` (a long-running server
+the app owns, like PostgreSQL), `tool` (a CLI the app shells out to),
+`model` (a large binary downloaded once and referenced by hash), and
+`data` (versioned datasets). Every kind gets the same treatment:
+declarative requirements in the embedded manifest, signed catalog
+entries, hash-verified downloads, side-by-side versions under the
+components root, and discovery/reuse of what the machine already has.
+The location contract of ADR 0006 (install root + bin directory) is
+what keeps future kinds honest about layout.

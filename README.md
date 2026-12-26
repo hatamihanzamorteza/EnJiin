@@ -32,6 +32,47 @@ workflows) will operate on.
 └──────────┴──────────────────────────────────────────────────┘
 ```
 
+## Install
+
+**Windows x64** (primary, fully verified): download
+`EnJiin-win-Setup.exe` from the [releases](https://github.com/hatamihanzamorteza/EnJiin/releases)
+page and run it - no administrator rights needed. The installer checks
+for the .NET 10 runtime and installs it only if missing. Locked-down
+machines: the self-contained `EnJiin-win-sc-Setup.exe` needs nothing;
+IT-managed machines: the MSI. Linux (AppImage) and macOS packages are
+built and published but labelled **experimental** until verified on
+real hardware.
+
+On first run EnJiin provisions a private PostgreSQL cluster under its
+own data directory (an existing PostgreSQL installation is detected and
+reused for its binaries). The app updates itself from the repository's
+releases; data and downloaded components survive every update. Full
+details: [docs/deployment.md](docs/deployment.md). Command line:
+`EnJiin diagnose`, `EnJiin components list`.
+
+> No release with installers has been published yet (Phase 2); until
+> the owner completes the release runbook the releases page carries
+> source tags only.
+
+## Develop
+
+Prerequisites: .NET SDK 10 (see `global.json`), Docker for the
+development database.
+
+```bash
+git clone https://github.com/hhatamihanzamorteza/EnJiin.git
+cd EnJiin
+docker compose up -d          # PostgreSQL for development
+dotnet run --project src/GameStudio.Desktop
+```
+
+Tests: `dotnet test EnJiin.slnx` (all three OSes run in CI).
+Architecture: [docs/architecture.md](docs/architecture.md).
+Walkthrough: [docs/getting-started.md](docs/getting-started.md).
+Release engineering: [docs/release-runbook.md](docs/release-runbook.md).
+Release tooling is pinned in `.config/dotnet-tools.json`
+(`dotnet tool restore`).
+
 ## What it does
 
 - **Project wizard** - five steps from basic information (name,

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using GameStudio.Domain;
+using Platform = GameStudio.Domain.Platform;
 
 namespace GameStudio.UI.ViewModels;
 

@@ -1,6 +1,7 @@
 using GameStudio.Application;
 using GameStudio.Domain;
 using GameStudio.SharedKernel;
+using Platform = GameStudio.Domain.Platform;
 
 namespace GameStudio.UI.Tests;
 

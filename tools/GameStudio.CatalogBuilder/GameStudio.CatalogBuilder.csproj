@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Builds component-catalog.json from a checked-in sources file and
+       the shipped requirements manifest: downloads every artifact,
+       computes SHA-256 and size, verifies the entry point exists inside
+       the archive, merges the manifest's detect rules and health
+       checks, and writes the catalog. Run in CI before signing. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\GameStudio.Components\GameStudio.Components.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="catalog-sources.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

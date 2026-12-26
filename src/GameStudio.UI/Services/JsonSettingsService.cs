@@ -1,11 +1,14 @@
 using System.Text.Json;
+using GameStudio.Application;
 
 namespace GameStudio.UI.Services;
 
 /// <summary>
-/// Persists the settings as JSON at
-/// <c>%APPDATA%/EnJiin/settings.json</c> (the platform application-data
-/// directory with a sensible fallback).
+/// Persists the settings as JSON under
+/// <c>&lt;state root&gt;/settings.json</c> (the OS-standard per-user local
+/// location), with one-time migration from the pre-2.0 location. Settings
+/// are written atomically, and a corrupt file falls back to the defaults
+/// instead of failing startup.
 /// </summary>
 public sealed class JsonSettingsService : ISettingsService
 {
@@ -15,11 +18,25 @@ public sealed class JsonSettingsService : ISettingsService
     };
 
     private readonly string _settingsPath;
+    private readonly string? _legacySettingsPath;
 
-    /// <summary>Initializes a new instance of the <see cref="JsonSettingsService"/> class.</summary>
-    public JsonSettingsService()
+    /// <summary>
+    /// Initializes the service rooted at the state directory.
+    /// </summary>
+    /// <param name="stateRoot">The resolved state root.</param>
+    public JsonSettingsService(string stateRoot)
     {
-        _settingsPath = Path.Combine(GetSettingsDirectory(), "settings.json");
+        ArgumentException.ThrowIfNullOrWhiteSpace(stateRoot);
+        _settingsPath = Path.Combine(stateRoot, "settings.json");
+
+        // Pre-2.0 builds stored settings under the roaming profile; used
+        // only for the one-time migration.
+        var legacyDirectory = Environment.GetFolderPath(
+            Environment.SpecialFolder.ApplicationData,
+            Environment.SpecialFolderOption.DoNotVerify);
+        _legacySettingsPath = string.IsNullOrWhiteSpace(legacyDirectory)
+            ? null
+            : Path.Combine(legacyDirectory, "EnJiin", "settings.json");
     }
 
     /// <inheritdoc />
@@ -29,11 +46,19 @@ public sealed class JsonSettingsService : ISettingsService
         {
             if (!File.Exists(_settingsPath))
             {
+                var migrated = TryLoadLegacy();
+                if (migrated is not null)
+                {
+                    Save(migrated);
+                    return migrated;
+                }
+
                 return AppSettings.Default;
             }
 
             using var stream = File.OpenRead(_settingsPath);
-            return JsonSerializer.Deserialize<AppSettings>(stream) ?? AppSettings.Default;
+            var settings = JsonSerializer.Deserialize<AppSettings>(stream);
+            return Normalize(settings);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
@@ -52,24 +77,84 @@ public sealed class JsonSettingsService : ISettingsService
             Directory.CreateDirectory(directory);
         }
 
-        File.WriteAllText(_settingsPath, JsonSerializer.Serialize(settings, SerializerOptions));
+        var temporaryPath = _settingsPath + ".tmp";
+        using (var stream = File.Create(temporaryPath))
+        {
+            JsonSerializer.Serialize(stream, settings, SerializerOptions);
+        }
+
+        File.Move(temporaryPath, _settingsPath, overwrite: true);
     }
 
-    private static string GetSettingsDirectory()
+    /// <inheritdoc />
+    public bool Exists()
     {
-        return Path.Combine(GetApplicationDataDirectory(), "EnJiin");
+        return File.Exists(_settingsPath);
+    }
+
+    private AppSettings? TryLoadLegacy()
+    {
+        if (_legacySettingsPath is null || !File.Exists(_legacySettingsPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var stream = File.OpenRead(_legacySettingsPath);
+            var legacy = JsonSerializer.Deserialize<LegacyAppSettings>(stream);
+            if (legacy is null)
+            {
+                return null;
+            }
+
+            // The legacy file could carry a connection string with a
+            // password; the caller stores it in the secret store. The
+            // settings file itself keeps only the key.
+            return new AppSettings(
+                legacy.WorkspaceRoot ?? string.Empty,
+                string.IsNullOrWhiteSpace(legacy.ConnectionString)
+                    ? DatabaseMode.Managed
+                    : DatabaseMode.External,
+                AppSettings.ExternalDatabaseSecretKeyName,
+                string.IsNullOrWhiteSpace(legacy.ThemeMode) ? IThemeService.SystemMode : legacy.ThemeMode,
+                AppSettings.DefaultUpdateChannel,
+                FirstRunCompleted: true);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static AppSettings Normalize(AppSettings? settings)
+    {
+        if (settings is null)
+        {
+            return AppSettings.Default;
+        }
+
+        return settings with
+        {
+            WorkspaceRoot = settings.WorkspaceRoot ?? string.Empty,
+            ExternalDatabaseSecretKey = string.IsNullOrWhiteSpace(settings.ExternalDatabaseSecretKey)
+                ? AppSettings.ExternalDatabaseSecretKeyName
+                : settings.ExternalDatabaseSecretKey,
+            ThemeMode = string.IsNullOrWhiteSpace(settings.ThemeMode)
+                ? IThemeService.SystemMode
+                : settings.ThemeMode,
+            UpdateChannel = string.IsNullOrWhiteSpace(settings.UpdateChannel)
+                ? AppSettings.DefaultUpdateChannel
+                : settings.UpdateChannel,
+        };
     }
 
     /// <summary>
-    /// Gets the platform application-data directory. On Linux the runtime
-    /// resolves this to the XDG data home (typically <c>~/.config</c>); when
-    /// no home directory is available, the application base directory is
-    /// used instead.
+    /// The pre-2.0 settings shape, used only to read the legacy file once.
     /// </summary>
-    /// <returns>The directory that hosts user-specific application data.</returns>
-    private static string GetApplicationDataDirectory()
-    {
-        var folder = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        return string.IsNullOrWhiteSpace(folder) ? AppContext.BaseDirectory : folder;
-    }
+    private sealed record LegacyAppSettings(
+        string? WorkspaceRoot,
+        string? ConnectionString,
+        bool? ApplyMigrationsOnStartup,
+        string? ThemeMode);
 }

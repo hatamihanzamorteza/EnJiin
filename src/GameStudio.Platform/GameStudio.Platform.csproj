@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Platform primitives shared by every later subsystem: OS-standard
+       storage locations, machine policy, cross-process locks, a credential
+       store, process execution, rolling file logs and diagnostics helpers.
+
+       This library runs before the UI, dependency injection and EF Core
+       exist, so it deliberately depends on nothing but the BCL. -->
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

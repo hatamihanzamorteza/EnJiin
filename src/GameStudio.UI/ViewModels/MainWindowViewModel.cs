@@ -17,12 +17,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// <summary>Initializes a new instance of the <see cref="MainWindowViewModel"/> class.</summary>
     /// <param name="navigationService">The navigation service that supplies the pages.</param>
     /// <param name="activeProjectService">The service holding the active project.</param>
-    public MainWindowViewModel(INavigationService navigationService, IActiveProjectService activeProjectService)
+    /// <param name="updateService">The update port, when the shell provides one; null in tests and designer runs.</param>
+    public MainWindowViewModel(INavigationService navigationService, IActiveProjectService activeProjectService, IUpdateService? updateService = null)
     {
         _navigationService = navigationService;
         navigationService.CurrentChanged += OnCurrentChanged;
         activeProjectService.CurrentProjectChanged += OnActiveProjectChanged;
+        UpdateBanner = new UpdateBannerViewModel(updateService);
     }
+
+    /// <summary>Gets the "Restart to update" banner, driven by the update watcher.</summary>
+    public UpdateBannerViewModel UpdateBanner { get; }
 
     /// <summary>Gets the primary navigation entries of the sidebar.</summary>
     public IReadOnlyList<NavItem> PrimaryNavigation { get; } =

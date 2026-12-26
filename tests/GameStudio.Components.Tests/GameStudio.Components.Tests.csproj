@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Component subsystem tests. The downloader is exercised against a
+       real local HTTP server (HttpListener) so resume, mirror failover,
+       hash verification and retries are tested against actual HTTP
+       semantics, not mocks of them. -->
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\GameStudio.Components\GameStudio.Components.csproj" />
+  </ItemGroup>
+
+</Project>

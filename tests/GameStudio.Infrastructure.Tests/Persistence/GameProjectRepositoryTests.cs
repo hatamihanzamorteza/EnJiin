@@ -2,6 +2,7 @@ using GameStudio.Domain;
 using GameStudio.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
+using GamePlatform = GameStudio.Domain.Platform;
 
 namespace GameStudio.Infrastructure.Tests;
 
@@ -34,7 +35,7 @@ public sealed class GameProjectRepositoryTests
             Assert.Equal("my-game", loaded.Slug.Value);
             Assert.Equal(GameGenre.Rpg, loaded.Genre);
             Assert.Equal(GameScale.Aaa, loaded.Scale);
-            Assert.Equal([Platform.Windows, Platform.Linux], loaded.TargetPlatforms);
+            Assert.Equal([GamePlatform.Windows, GamePlatform.Linux], loaded.TargetPlatforms);
 
             Assert.True(await repository.SlugExistsAsync("my-game", CancellationToken.None));
             Assert.False(await repository.SlugExistsAsync("other-game", CancellationToken.None));

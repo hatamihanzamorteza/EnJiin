@@ -12,4 +12,8 @@ public interface ISettingsService
     /// <summary>Saves the settings, creating the settings directory when needed.</summary>
     /// <param name="settings">The settings to persist.</param>
     void Save(AppSettings settings);
+
+    /// <summary>Gets a value indicating whether a settings file exists (used to detect the first run).</summary>
+    /// <returns>True when the settings file exists.</returns>
+    bool Exists();
 }
