@@ -40,7 +40,11 @@ feed_mark() {
 assert_feed_since() {
     local mark="$1" pattern="$2" expected="$3" what="$4"
     local count
-    count=$(tail -n "+$((mark + 1))" "${WORK_DIR}/fakefeed.log" 2>/dev/null | grep -F "$pattern" | wc -l)
+    # grep exits 1 when it finds nothing, which is the expected outcome
+    # for most callers; the trailing guard keeps pipefail from killing
+    # the script on exactly that case.
+    count=$(tail -n "+$((mark + 1))" "${WORK_DIR}/fakefeed.log" 2>/dev/null | grep -F "$pattern" | wc -l || true)
+    count=$(echo "$count" | tr -d '[:space:]')
     if [ "$count" -ne "$expected" ]; then
         die "$what - expected $expected request(s) matching '$pattern' since mark $mark, saw $count"
     fi

@@ -364,7 +364,11 @@ try {
     $install = Start-Process -FilePath $setup.FullName -ArgumentList '--silent' -Wait -PassThru
     Assert-True ($install.ExitCode -eq 0) "the silent install exited $($install.ExitCode)"
 
-    $script:AppExe = Join-Path $env:LOCALAPPDATA 'EnJiin\EnJiin.exe'
+    # The root EnJiin.exe is a shim that relaunches through Update.exe
+    # (the parent exits 0 immediately while the child does the work, so
+    # exit codes would be lost); the real binary under current\ is what
+    # the CLI asserts on.
+    $script:AppExe = Join-Path $env:LOCALAPPDATA 'EnJiin\current\EnJiin.exe'
     Assert-True (Test-Path $script:AppExe) "the installed app was not found at $script:AppExe"
 
     $mark1 = FeedMark
