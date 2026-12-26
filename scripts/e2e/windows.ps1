@@ -488,6 +488,10 @@ try {
     # ------------------------------------------------------------------
     # Scenario 6: uninstall keeps everything the user owns.
     # ------------------------------------------------------------------
+    # The components tree legitimately grew in scenarios 2-3; the proof
+    # is that the removal does not change it, so the baseline is taken
+    # immediately before the uninstall.
+    $beforeRemoval = Save-TreeHash (Join-Path $WorkDir 'components-a') 'components-s6-before.txt'
     $uninstallKey = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
         Where-Object { $_.GetValue('DisplayName') -eq 'EnJiin' } | Select-Object -First 1
     Assert-True ($null -ne $uninstallKey) 'the Add/Remove Programs entry for EnJiin was not found'
@@ -502,7 +506,7 @@ try {
     $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
     Assert-True ($uninstall.ExitCode -eq 0) "the silent uninstall exited $($uninstall.ExitCode)"
     Assert-True (-not (Test-Path $script:AppExe)) 'the application was not removed by the uninstall'
-    Assert-SameTree $hash1 (Join-Path $WorkDir 'components-a') 'the components after the uninstall'
+    Assert-SameTree $beforeRemoval (Join-Path $WorkDir 'components-a') 'the components after the uninstall'
     Assert-True (Test-Path (Join-Path $WorkDir 'workspace-a\marker.txt')) 'the workspace did not survive the uninstall'
     Say 'scenario 6 passed: uninstall removed the app only'
 

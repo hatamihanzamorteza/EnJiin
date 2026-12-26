@@ -423,8 +423,12 @@ say 'scenario 5 passed: refused, 404 and timeout feeds are quiet failures'
 # Scenario 6: removing the application keeps everything the user owns
 # (removing the .app is the macOS uninstall).
 # ----------------------------------------------------------------------
+# The components tree legitimately grew in scenarios 2-3; the proof
+# is that the removal does not change it, so the baseline is taken
+# immediately before the removal.
+before_removal=$(save_tree_hash "${WORK_DIR}/components-a" 'components-s6-before.txt')
 sudo rm -rf /Applications/EnJiin.app
-assert_same_tree "$hash1" "${WORK_DIR}/components-a" 'the components after the removal'
+assert_same_tree "$before_removal" "${WORK_DIR}/components-a" 'the components after the removal'
 [ -f "${WORK_DIR}/workspace-a/marker.txt" ] \
     || die 'the workspace did not survive the removal'
 say 'scenario 6 passed: removing the .app removed the app only'
