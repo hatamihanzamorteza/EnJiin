@@ -209,6 +209,14 @@ and the DatabaseChoicePersister tests.
   the real guarded migrator against the stub, transcript above in the
   P1b pattern). All suites green locally (572 tests) and in CI.
 
+## Decisions this far (owner can override)
+
+- ADR 0012: `--first-run --accept-defaults` runs the wizard's own view
+  models headlessly with the command line as the explicit consent and
+  exits (0 set up or already set up, 1 failed); the GUI never silently
+  applies defaults. The alternative was a separate provisioner command
+  or a stdin prompt protocol.
+
 ## Next in this branch
 
 P3 (Settings completion), P4 (release preflight and the draft-publish
