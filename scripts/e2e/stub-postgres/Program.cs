@@ -771,22 +771,42 @@ static int StartServer(string? dataDirectory, List<string> options)
 
     try
     {
-        var startInfo = new System.Diagnostics.ProcessStartInfo
+        // The server must not hold this process's stdio handles: the
+        // caller reads this process's stdout to EOF, and a child (or,
+        // on Windows, any grandchild) holding those handles would keep
+        // that read open forever - the updater-spawn trap again.
+        // On Windows, grandchildren inherit every inheritable handle
+        // even when the child's own stdio is redirected, so the server
+        // is launched through the shell, which starts processes
+        // without handle inheritance at all. Unix execs close the
+        // inherited descriptors, so the plain redirected launch is
+        // enough there.
+        System.Diagnostics.ProcessStartInfo startInfo;
+        if (OperatingSystem.IsWindows())
         {
-            FileName = server,
-            UseShellExecute = false,
-            // The server must not inherit this process's stdio handles:
-            // the caller reads this process's stdout to EOF, and a child
-            // holding those handles would keep that read open forever
-            // (the updater-spawn trap, again). Fresh pipes that nobody
-            // reads are fine for the one line the server prints.
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = true,
-        };
-        foreach (var argument in arguments)
+            startInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = server,
+                UseShellExecute = true,
+                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+                Arguments = "--serve --port " + port
+                    + (string.IsNullOrEmpty(dataDirectory) ? string.Empty : " --data \"" + dataDirectory + "\""),
+            };
+        }
+        else
         {
-            startInfo.ArgumentList.Add(argument);
+            startInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = server,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = true,
+            };
+            foreach (var argument in arguments)
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
         }
 
         using var _ = System.Diagnostics.Process.Start(startInfo);

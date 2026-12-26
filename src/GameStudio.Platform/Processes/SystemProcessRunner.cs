@@ -88,8 +88,8 @@ public sealed class SystemProcessRunner : IProcessRunner
 
         try
         {
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+            var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
             try
             {
@@ -100,19 +100,49 @@ public sealed class SystemProcessRunner : IProcessRunner
                 process.Kill(entireProcessTree: true);
                 await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
 
-                var stdout = await stdoutTask.ConfigureAwait(false);
-                var stderr = await stderrTask.ConfigureAwait(false);
-                return new ProcessResult(-1, stdout, stderr, true);
+                var (timedOutStdout, timedOutStderr) = await DrainAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+                return new ProcessResult(-1, timedOutStdout, timedOutStderr, true);
             }
 
-            var standardOutput = await stdoutTask.ConfigureAwait(false);
-            var standardError = await stderrTask.ConfigureAwait(false);
-            return new ProcessResult(process.ExitCode, standardOutput, standardError, false);
+            var (stdout, stderr) = await DrainAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+            return new ProcessResult(process.ExitCode, stdout, stderr, false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             process.Kill(entireProcessTree: true);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Collects the output of a child that has exited. A grandchild can
+    /// still hold the output pipes open (handle inheritance), so the
+    /// drain is bounded: the run finishes with whatever output arrived
+    /// instead of waiting forever for an end-of-stream that a leftover
+    /// process keeps from ever coming.
+    /// </summary>
+    /// <param name="stdout">The pending stdout read.</param>
+    /// <param name="stderr">The pending stderr read.</param>
+    /// <returns>The output that completed within the bound.</returns>
+    private static async Task<(string StdOut, string StdErr)> DrainAsync(
+        Task<string> stdout,
+        Task<string> stderr)
+    {
+        return (await ReadBoundedAsync(stdout).ConfigureAwait(false),
+                await ReadBoundedAsync(stderr).ConfigureAwait(false));
+    }
+
+    private static async Task<string> ReadBoundedAsync(Task<string> read)
+    {
+        try
+        {
+            return await read.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // A grandchild holds the pipe; report no output rather than
+            // hanging the caller.
+            return string.Empty;
         }
     }
 }

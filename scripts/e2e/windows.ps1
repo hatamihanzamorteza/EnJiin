@@ -278,24 +278,49 @@ function Publish-App([string]$Version, [switch]$NewerManifest) {
     }
 }
 
-function Invoke-App([string[]]$Arguments, [int[]]$AllowedExitCodes = @(0)) {
+function Invoke-App([string[]]$Arguments, [int[]]$AllowedExitCodes = @(0), [int]$TimeoutSeconds = 240) {
     # The app is never run through a pipe: a Velopack apply spawns an
     # updater child that would inherit the pipe and hold the shell until
-    # its own wait timeout. Files redirect, the process is awaited, and
-    # the captured output is echoed afterwards.
+    # its own wait timeout. Files redirect, the process is awaited with a
+    # bound, and the captured output is echoed afterwards.
+    # A run that does not exit within the bound is killed by tree so the
+    # proof fails fast with the partial output instead of holding the
+    # runner for the whole job timeout.
     $stdout = Join-Path $WorkDir 'app-stdout.txt'
     $stderr = Join-Path $WorkDir 'app-stderr.txt'
     $process = Start-Process -FilePath $script:AppExe -ArgumentList $Arguments `
-        -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru -WindowStyle Hidden
+        -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -WindowStyle Hidden
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        Get-Process -Id $process.Id -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        & taskkill /PID $process.Id /T /F 2>$null | Out-Null
+        $lateOut = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) -join "`n"
+        $lateErr = @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) -join "`n"
+        if ($lateOut) { $lateOut | Write-Host }
+        if ($lateErr) { $lateErr | Write-Host }
+        Dump-AppLogs
+        Fail "EnJiin $($Arguments -join ' ') did not exit within $TimeoutSeconds seconds"
+    }
     $output = @(Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue) -join "`n"
     $errors = @(Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue) -join "`n"
     if ($output) { $output | Write-Host }
     if ($errors) { $errors | Write-Host }
     $exit = $process.ExitCode
     if ($AllowedExitCodes -notcontains $exit) {
+        Dump-AppLogs
         Fail "EnJiin $($Arguments -join ' ') exited $exit (allowed: $($AllowedExitCodes -join ','))"
     }
     return @{ Exit = $exit; Output = "$output`n$errors" }
+}
+
+function Dump-AppLogs {
+    # The app's own rolling log under any scenario state root is the
+    # primary evidence of where a run stopped; print the tail of each.
+    Get-ChildItem (Join-Path $WorkDir 'state-*') -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+        Get-ChildItem (Join-Path $_.FullName 'logs') -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+            Say "--- $($_.FullName):"
+            Get-Content -LiteralPath $_.FullName -Tail 15 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    $_" }
+        }
+    }
 }
 
 function Wait-AppVersion([string]$Expected, [int]$Seconds = 180) {
@@ -504,10 +529,14 @@ try {
     # database starts and the migrations apply - then the process
     # exits. Everything lands on disk under the policy-pinned roots.
     $mark6 = FeedMark
+    # A first run must start from a clean machine: drop the registry
+    # candidate scenario 4 planted, or the first run would find
+    # PostgreSQL externally and download nothing.
+    Remove-Item -LiteralPath 'HKLM:\SOFTWARE\PostgreSQL\Installations\e2e-stub' -Recurse -Force -ErrorAction SilentlyContinue
     Write-Policy $FeedUrl `
         (Join-Path $WorkDir 'state-c') (Join-Path $WorkDir 'components-c') (Join-Path $WorkDir 'workspace-c')
 
-    $firstRun = Invoke-App @('--first-run', '--accept-defaults')
+    $firstRun = Invoke-App @('--first-run', '--accept-defaults') -TimeoutSeconds 300
     Assert-True ($firstRun.Output -match 'set up with the default locations') 'the unattended first run did not report success'
 
     $settingsC = Join-Path $WorkDir 'state-c\settings.json'
@@ -534,7 +563,7 @@ try {
 
     # A second run is a no-op: the settings exist, nothing downloads.
     $mark6b = FeedMark
-    $secondRun = Invoke-App @('--first-run', '--accept-defaults')
+    $secondRun = Invoke-App @('--first-run', '--accept-defaults') -TimeoutSeconds 120
     Assert-True ($secondRun.Output -match 'nothing to do') 'the second unattended run did not report a no-op'
     Assert-FeedSince $mark6b 'stub-postgres' 0 'the second unattended run downloaded nothing'
     Say 'scenario 6 passed: the unattended first run provisioned, recorded consent and no-opped the second time'
