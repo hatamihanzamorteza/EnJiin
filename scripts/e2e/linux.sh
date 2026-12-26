@@ -1,0 +1,384 @@
+#!/usr/bin/env bash
+# The end-to-end update proof on Linux (experimental; ADR 0011).
+#
+# The same six scenarios as scripts/e2e/windows.ps1, adapted to how
+# EnJiin ships on Linux: the AppImage is both installer and
+# application, so "install" is running it once. The Windows-only parts
+# are reduced to their portable equivalents:
+#
+#   4. Discovery through PATH (the registry candidate exists only on
+#      Windows); the pre-installed PostgreSQL is reused, nothing
+#      downloaded, nothing modified.
+#   6. Removing the AppImage (the uninstall equivalent on Linux)
+#      keeps the components, workspace and state.
+#
+# Requires sudo (the machine policy at /etc/enjiin/policy.json is the
+# only feed seam) and takes about 15 minutes. Run from the repository
+# root:
+#
+#   bash scripts/e2e/linux.sh
+set -euo pipefail
+
+REPO_ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+WORK_DIR="${E2E_WORK_DIR:-$(mktemp -d enjiin-e2e-XXXXXX)}"
+PORT=8756
+FEED_URL="http://127.0.0.1:${PORT}"
+CATALOG_URL="${FEED_URL}/component-catalog.json"
+APP_EXE=""
+FEED_PROCESS=""
+POLICY_FILE="/etc/enjiin/policy.json"
+PUBLIC_KEY=""
+PRIVATE_KEY_FILE=""
+
+say() { echo "[e2e] $*"; }
+die() { echo "[e2e] FAIL: $*" >&2; exit 1; }
+
+feed_mark() {
+    if [ -f "${WORK_DIR}/fakefeed.log" ]; then wc -l < "${WORK_DIR}/fakefeed.log"; else echo 0; fi
+}
+
+assert_feed_since() {
+    local mark="$1" pattern="$2" expected="$3" what="$4"
+    local count
+    count=$(tail -n "+$((mark + 1))" "${WORK_DIR}/fakefeed.log" 2>/dev/null | grep -F "$pattern" | wc -l)
+    if [ "$count" -ne "$expected" ]; then
+        die "$what - expected $expected request(s) matching '$pattern' since mark $mark, saw $count"
+    fi
+    say "$what: $count request(s) as expected"
+}
+
+save_tree_hash() {
+    local root="$1" name="$2"
+    [ -d "$root" ] || die "nothing to hash under $root"
+    ( cd "$root" && find . -type f -print0 | sort -z | xargs -0 sha256sum; \
+      find . -type f -printf '%p|%T@\n' 2>/dev/null | sort ) > "${WORK_DIR}/${name}"
+    echo "${WORK_DIR}/${name}"
+}
+
+assert_same_tree() {
+    local before="$1" root="$2" what="$3"
+    local after
+    after=$(save_tree_hash "$root" "after-$(basename "$before")")
+    if ! diff -q "$before" "$after" >/dev/null; then
+        die "$what changed: $(diff "$before" "$after" | head -10)"
+    fi
+    say "$what: unchanged"
+}
+
+new_stub_postgres() {
+    local version="$1" output="$2"
+    say "building the stub PostgreSQL $version binaries"
+    mkdir -p "${output}/pgsql/bin"
+    for tool in postgres initdb pg_ctl psql; do
+        dotnet publish "${REPO_ROOT}/scripts/e2e/stub-postgres/StubPostgres.csproj" \
+            -c Release -r linux-x64 --self-contained false \
+            -p:AssemblyName="$tool" -p:StubPostgresVersion="$version" \
+            -o "${WORK_DIR}/stub/${tool}-${version}" >/dev/null
+        cp "${WORK_DIR}/stub/${tool}-${version}/${tool}"* "${output}/pgsql/bin/"
+    done
+    rm -f "${output}/pgsql/bin/"*.pdb
+    chmod +x "${output}/pgsql/bin/"*
+    ( cd "$output" && zip -qr "${WORK_DIR}/feed/stub-postgres-${version}-linux-x64.zip" pgsql )
+}
+
+new_sources_file() {
+    local version="$1"
+    cat > "${WORK_DIR}/sources-${version}.json" <<JSON
+{
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "id": "postgresql",
+      "kind": "service",
+      "version": "${version}",
+      "licence": "PostgreSQL Licence (test stub for the end-to-end run)",
+      "archiveType": "zip",
+      "description": "Stub PostgreSQL tool set served by FakeFeed.",
+      "artefacts": [
+        {
+          "runtimeId": "linux-x64",
+          "url": "${FEED_URL}/stub-postgres-${version}-linux-x64.zip",
+          "entryPoint": "pgsql/bin/postgres"
+        }
+      ]
+    }
+  ]
+}
+JSON
+}
+
+new_catalog() {
+    local merged="${WORK_DIR}/feed/component-catalog.json"
+    local first=true
+    for version in "$@"; do
+        new_sources_file "$version"
+        dotnet run --project "${REPO_ROOT}/tools/GameStudio.CatalogBuilder" -- \
+            --sources "${WORK_DIR}/sources-${version}.json" \
+            --manifest "${REPO_ROOT}/src/GameStudio.Desktop/components.manifest.json" \
+            --output "${WORK_DIR}/catalog-${version}.json" \
+            --cache "${WORK_DIR}/catalog-cache"
+        if [ "$first" = true ]; then
+            cp "${WORK_DIR}/catalog-${version}.json" "$merged"
+            first=false
+        else
+            # Merge the versions array of the same component entry.
+            python3 - "$merged" "${WORK_DIR}/catalog-${version}.json" <<'PY'
+import json, sys
+merged_path, extra_path = sys.argv[1], sys.argv[2]
+merged = json.load(open(merged_path))
+extra = json.load(open(extra_path))
+for component in merged["components"]:
+    matching = [c for c in extra["components"] if c["id"] == component["id"]]
+    for other in matching:
+        component["versions"].extend(other["versions"])
+json.dump(merged, open(merged_path, "w"), indent=2)
+PY
+        fi
+    done
+    dotnet run --project "${REPO_ROOT}/tools/GameStudio.CatalogSigner" -- \
+        sign "$merged" "${merged}.sig" --key "$PRIVATE_KEY_FILE"
+    say "catalog with PostgreSQL $* published to the feed"
+}
+
+new_throwaway_key() {
+    say 'generating the throwaway catalog key'
+    local output
+    output=$(dotnet run --project "${REPO_ROOT}/tools/GameStudio.CatalogSigner" -- keygen 2>&1)
+    # keygen prints the private key first, the public key second.
+    local private
+    private=$(echo "$output" | grep -oE '[0-9a-f]{64}' | head -1)
+    PUBLIC_KEY=$(echo "$output" | grep -oE '[0-9a-f]{64}' | tail -1)
+    [ -n "$PUBLIC_KEY" ] && [ -n "$private" ] || die 'the keygen output did not parse'
+    # Only the public half ever appears in the log.
+    PRIVATE_KEY_FILE="${WORK_DIR}/throwaway.key"
+    printf '%s' "$private" > "$PRIVATE_KEY_FILE"
+    chmod 600 "$PRIVATE_KEY_FILE"
+    say "throwaway public key: $PUBLIC_KEY"
+}
+
+write_policy() {
+    local feed="$1" state="$2" components="$3" workspace="$4"
+    sudo mkdir -p /etc/enjiin
+    sudo tee "$POLICY_FILE" > /dev/null <<JSON
+{
+  "schemaVersion": 1,
+  "updateFeedUrl": "${feed}",
+  "componentCatalogUrl": "${CATALOG_URL}",
+  "catalogPublicKey": "${PUBLIC_KEY}",
+  "stateRoot": "${state}",
+  "componentsRoot": "${components}",
+  "workspaceRoot": "${workspace}"
+}
+JSON
+}
+
+start_feed() {
+    say 'starting FakeFeed'
+    dotnet build "${REPO_ROOT}/tools/GameStudio.FakeFeed" -c Release >/dev/null
+    local dll="${REPO_ROOT}/tools/GameStudio.FakeFeed/bin/Release/net10.0/GameStudio.FakeFeed.dll"
+    dotnet "$dll" --root "${WORK_DIR}/feed" --port "$PORT" \
+        > "${WORK_DIR}/fakefeed.log" 2> "${WORK_DIR}/fakefeed.err.log" &
+    FEED_PROCESS=$!
+    for _ in $(seq 1 30); do
+        if curl -s -o /dev/null --max-time 2 "${FEED_URL}/component-catalog.json"; then return 0; fi
+        sleep 0.5
+    done
+    # A 404 answer still means the server is up.
+    if curl -s -o /dev/null --max-time 2 "${FEED_URL}/"; then return 0; fi
+    die 'FakeFeed did not come up'
+}
+
+publish_app() {
+    local version="$1" newer_manifest="${2:-}"
+    say "publishing and packing EnJiin $version"
+    local manifest="${REPO_ROOT}/src/GameStudio.Desktop/components.manifest.json"
+    if [ -n "$newer_manifest" ]; then
+        sed -i 's/"range": ">=16.4"/"range": ">=17.13"/' "$manifest"
+    fi
+    if ! dotnet publish "${REPO_ROOT}/src/GameStudio.Desktop/GameStudio.Desktop.csproj" \
+        -c Release -r linux-x64 --self-contained true \
+        -p:MinVerVersionOverride="$version" \
+        -o "${WORK_DIR}/publish/${version}" >/dev/null; then
+        git -C "$REPO_ROOT" checkout -- "$manifest" 2>/dev/null || true
+        die "publish $version failed"
+    fi
+    echo "End-to-end test build $version." > "${WORK_DIR}/notes-${version}.md"
+    if ! bash "${REPO_ROOT}/scripts/release/pack-linux.sh" \
+        "$version" "linux" \
+        "${WORK_DIR}/publish/${version}" "${WORK_DIR}/feed" \
+        "" "${WORK_DIR}/notes-${version}.md"; then
+        git -C "$REPO_ROOT" checkout -- "$manifest" 2>/dev/null || true
+        die "pack $version failed"
+    fi
+    git -C "$REPO_ROOT" checkout -- "$manifest" 2>/dev/null || true
+}
+
+run_app() {
+    local allowed="${ALLOWED_EXIT:-0}"
+    set +e
+    "$APP_EXE" "$@" 2>&1 | tee "${WORK_DIR}/last-output.txt"
+    local exit_code=${PIPESTATUS[0]}
+    set -e
+    if ! echo " $allowed " | grep -q " $exit_code "; then
+        die "EnJiin $* exited $exit_code (allowed: $allowed)"
+    fi
+}
+
+wait_app_version() {
+    local expected="$1" seconds="${2:-120}"
+    local deadline=$((SECONDS + seconds))
+    while [ $SECONDS -lt $deadline ]; do
+        if "$APP_EXE" update status --json 2>/dev/null \
+            | grep -q "\"currentVersion\": \"$expected\""; then
+            say "the installed version is now $expected"
+            return 0
+        fi
+        sleep 3
+    done
+    die "the installed version never became $expected"
+}
+
+cleanup() {
+    if [ -n "$FEED_PROCESS" ]; then kill "$FEED_PROCESS" 2>/dev/null || true; fi
+    sudo rm -f "$POLICY_FILE" 2>/dev/null || true
+    git -C "$REPO_ROOT" checkout -- src/GameStudio.Desktop/components.manifest.json 2>/dev/null || true
+}
+trap cleanup EXIT
+
+cd "$REPO_ROOT"
+say "work directory: $WORK_DIR"
+mkdir -p "${WORK_DIR}"/{feed,state-a,components-a,workspace-a,state-b,components-b,workspace-b,publish,catalog-cache,stub}
+
+say 'installing squashfs-tools (the AppImage pack requirement)'
+if ! command -v mksquashfs >/dev/null; then
+    sudo apt-get update -qq && sudo apt-get install -y -qq squashfs-tools \
+        || die 'mksquashfs is required for the AppImage pack'
+fi
+
+say 'restoring the local tools (vpk)'
+dotnet tool restore >/dev/null
+
+# ----------------------------------------------------------------------
+# Scenario 1: first run of the AppImage installs it, then headless
+# provisioning from the signed catalog.
+# ----------------------------------------------------------------------
+new_throwaway_key
+new_stub_postgres 17.12.0 "${WORK_DIR}/stub-postgres-17.12.0"
+publish_app 0.1.0
+start_feed
+new_catalog 17.12.0
+
+write_policy "$FEED_URL" "${WORK_DIR}/state-a" "${WORK_DIR}/components-a" "${WORK_DIR}/workspace-a"
+
+APP_EXE="${WORK_DIR}/feed/EnJiin.AppImage"
+chmod +x "$APP_EXE"
+mark1=$(feed_mark)
+# The AppImage runs without FUSE on headless runners via extraction.
+run_app --appimage-extract-and-run components install
+grep -q '17.12.0 via Managed' "${WORK_DIR}/last-output.txt" \
+    || die 'the stub component did not install from the catalog'
+run_app --appimage-extract-and-run components verify
+grep -q '17.12.0: healthy' "${WORK_DIR}/last-output.txt" \
+    || die 'the installed component did not verify healthy'
+assert_feed_since "$mark1" 'stub-postgres' 1 'provisioning downloaded the component exactly once'
+
+hash1=$(save_tree_hash "${WORK_DIR}/components-a" 'components-s1.txt')
+echo 'end-to-end marker' > "${WORK_DIR}/workspace-a/marker.txt"
+say 'scenario 1 passed: AppImage first run, headless provisioning, hashes recorded'
+
+# ----------------------------------------------------------------------
+# Scenario 2: publish 0.1.1, update, everything component stays put.
+# ----------------------------------------------------------------------
+mark2=$(feed_mark)
+publish_app 0.1.1
+ALLOWED_EXIT=3 run_app --appimage-extract-and-run update check
+grep -q '0.1.0 -> 0.1.1' "${WORK_DIR}/last-output.txt" \
+    || die 'the check did not offer 0.1.1'
+run_app --appimage-extract-and-run update download
+grep -q 'Downloaded EnJiin 0.1.1' "${WORK_DIR}/last-output.txt" \
+    || die 'the download did not complete'
+run_app --appimage-extract-and-run update apply --no-restart
+wait_app_version 0.1.1
+assert_same_tree "$hash1" "${WORK_DIR}/components-a" 'the component files'
+grep -q marker "${WORK_DIR}/workspace-a/marker.txt" \
+    || die 'the workspace marker did not survive the update'
+assert_feed_since "$mark2" 'stub-postgres' 0 'no component was downloaded during the update'
+say 'scenario 2 passed: 0.1.0 -> 0.1.1, components and workspace untouched'
+
+# ----------------------------------------------------------------------
+# Scenario 3: publish 0.2.0 needing a newer component minor.
+# ----------------------------------------------------------------------
+new_stub_postgres 17.13.0 "${WORK_DIR}/stub-postgres-17.13.0"
+new_catalog 17.12.0 17.13.0
+publish_app 0.2.0 newer
+mark3=$(feed_mark)
+run_app --appimage-extract-and-run update apply --no-restart
+wait_app_version 0.2.0
+
+hash3=$(save_tree_hash "${WORK_DIR}/components-a/postgresql/17.12.0" 'component-17-12-s3.txt')
+run_app --appimage-extract-and-run components install
+grep -q '17.13.0 via Managed' "${WORK_DIR}/last-output.txt" \
+    || die 'the newer component did not install'
+[ -d "${WORK_DIR}/components-a/postgresql/17.13.0" ] \
+    || die 'the newer component is not side by side'
+assert_same_tree "$hash3" "${WORK_DIR}/components-a/postgresql/17.12.0" 'the old component version'
+assert_feed_since "$mark3" 'stub-postgres-17.13.0' 1 'only the newer component downloaded'
+assert_feed_since "$mark3" 'stub-postgres' 1 'no other component download'
+
+run_app --appimage-extract-and-run components gc
+[ -d "${WORK_DIR}/components-a/postgresql/17.12.0" ] \
+    || die 'the keep-newest-two rule must retain the previous version'
+stub_bin="${WORK_DIR}/stub-postgres-17.12.0/pgsql/bin"
+run_app --appimage-extract-and-run components import postgresql 17.11.0 "$stub_bin" postgres
+run_app --appimage-extract-and-run components import postgresql 17.10.0 "$stub_bin" postgres
+run_app --appimage-extract-and-run components gc
+[ ! -d "${WORK_DIR}/components-a/postgresql/17.10.0" ] || die 'the oldest version was not collected'
+[ -d "${WORK_DIR}/components-a/postgresql/17.11.0" ] || die 'the second-newest unreferenced version was collected'
+say 'scenario 3 passed: newer component side by side, gc keeps the newest two unreferenced'
+
+# ----------------------------------------------------------------------
+# Scenario 4: a pre-installed PostgreSQL on PATH is found and reused
+# (the registry candidate is Windows-only).
+# ----------------------------------------------------------------------
+mark4=$(feed_mark)
+new_stub_postgres 17.13.0 "${WORK_DIR}/preinstalled-postgres"
+write_policy "$FEED_URL" "${WORK_DIR}/state-b" "${WORK_DIR}/components-b" "${WORK_DIR}/workspace-b"
+postgres_home="${WORK_DIR}/preinstalled-postgres/pgsql"
+pre_hash=$(save_tree_hash "$postgres_home" 'preinstalled-s4.txt')
+PATH_PREPEND="$postgres_home/bin:$PATH"
+mark4b=$(feed_mark)
+PATH="$PATH_PREPEND" run_app --appimage-extract-and-run components install
+grep -q 'via External' "${WORK_DIR}/last-output.txt" \
+    || die 'the pre-installed PostgreSQL was not discovered as external'
+PATH="$PATH_PREPEND" run_app --appimage-extract-and-run components verify
+grep -q 'healthy' "${WORK_DIR}/last-output.txt" \
+    || die 'the discovered PostgreSQL did not verify healthy'
+assert_same_tree "$pre_hash" "$postgres_home" 'the pre-installed PostgreSQL (never modified)'
+assert_feed_since "$mark4b" 'stub-postgres' 0 'nothing was downloaded for a pre-installed component'
+say 'scenario 4 passed: pre-installed PostgreSQL reused via PATH, nothing modified'
+
+# ----------------------------------------------------------------------
+# Scenario 5: an unreachable feed is a quiet, non-fatal state.
+# ----------------------------------------------------------------------
+for broken in 'http://127.0.0.1:9' "${FEED_URL}/missing-feed" 'http://10.255.255.1/'; do
+    write_policy "$broken" "${WORK_DIR}/state-b" "${WORK_DIR}/components-b" "${WORK_DIR}/workspace-b"
+    ALLOWED_EXIT=1 run_app --appimage-extract-and-run update check
+    grep -q 'unavailable' "${WORK_DIR}/last-output.txt" \
+        || die "the unreachable feed $broken was not reported plainly"
+    lines=$(grep -c '\S' "${WORK_DIR}/last-output.txt" || true)
+    [ "$lines" -le 4 ] || die "the failure was not quiet for $broken"
+    run_app --appimage-extract-and-run diagnose
+done
+say 'scenario 5 passed: refused, 404 and timeout feeds are quiet failures'
+
+# ----------------------------------------------------------------------
+# Scenario 6: removing the application keeps everything the user owns
+# (deleting the AppImage is the Linux uninstall).
+# ----------------------------------------------------------------------
+rm -f "$APP_EXE"
+assert_same_tree "$hash1" "${WORK_DIR}/components-a" 'the components after the removal'
+[ -f "${WORK_DIR}/workspace-a/marker.txt" ] \
+    || die 'the workspace did not survive the removal'
+say 'scenario 6 passed: removing the AppImage removed the app only'
+
+say 'ALL LINUX SCENARIOS PASSED'

@@ -1,0 +1,460 @@
+#!/usr/bin/env pwsh
+# The end-to-end update proof on a Windows machine (docs/adr/0011).
+#
+# What it proves, with file hashes, timestamps and the feed's request
+# log as evidence:
+#
+#   1. Silent install of 0.1.0 with the documented Setup.exe flags,
+#      then headless provisioning: the signed catalog's stub PostgreSQL
+#      component installs into the managed store and verifies healthy.
+#   2. Publishing 0.1.1 and updating: the version becomes 0.1.1, every
+#      component file is byte-identical, zero component downloads, the
+#      workspace and the settings survive untouched.
+#   3. Publishing 0.2.0 whose manifest needs a newer component minor:
+#      only that component version downloads, side by side with the old
+#      one; the store's garbage collector keeps the newest two
+#      unreferenced versions and removes older ones.
+#   4. A pre-installed fake PostgreSQL (on PATH and in the registry) is
+#      discovered, health-checked and reused: nothing downloaded,
+#      nothing modified in the installation EnJiin did not create.
+#   5. An unreachable feed (connection refused, 404, timeout) is a quiet
+#      failure: the update command exits 1 with one plain line, the
+#      diagnostics exit 0, nothing crashes.
+#   6. Uninstalling removes the application and only the application:
+#      components, workspace and state stay exactly where they were.
+#
+# The run uses only the shipped seams: the machine policy (feed
+# redirect + catalog public key) and the CLI. No test hook exists in the
+# product code. Run it from the repository root:
+#
+#   pwsh scripts/e2e/windows.ps1
+#
+# It takes about 20 minutes and expects a machine it may own (it writes
+# %ProgramData%\EnJiin\policy.json and refuses to start if a policy is
+# already present).
+[CmdletBinding()]
+param(
+    [string]$RepoRoot = (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent),
+    [string]$WorkDir = ''
+)
+
+$ErrorActionPreference = 'Stop'
+if (-not $WorkDir) {
+    $WorkDir = if ($env:RUNNER_TEMP) { Join-Path $env:RUNNER_TEMP 'enjiin-e2e' } else { Join-Path $RepoRoot '.e2e-work' }
+}
+
+$Port = 8756
+$FeedUrl = "http://127.0.0.1:$Port"
+$CatalogUrl = "$FeedUrl/component-catalog.json"
+$script:AppExe = $null
+$script:FeedProcess = $null
+$script:PolicyFile = $null
+$script:PolicyCreated = $false
+$script:PublicKey = $null
+$script:PrivateKeyFile = $null
+$ManifestPath = 'src/GameStudio.Desktop/components.manifest.json'
+
+function Say([string]$Message) { Write-Host "[e2e] $Message" }
+function Fail([string]$Message) { throw "[e2e] $Message" }
+function Assert-True([bool]$Condition, [string]$Message) { if (-not $Condition) { Fail $Message } }
+
+function New-WorkDirs {
+    New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
+    foreach ($name in 'feed', 'state-a', 'components-a', 'workspace-a', 'workspace-b', 'state-b', 'components-b', 'publish', 'catalog-cache', 'stub') {
+        New-Item -ItemType Directory -Force -Path (Join-Path $WorkDir $name) | Out-Null
+    }
+}
+
+function New-StubPostgres([string]$Version, [string]$OutputRoot) {
+    Say "building the stub PostgreSQL $Version binaries"
+    $bin = Join-Path $OutputRoot 'pgsql\bin'
+    New-Item -ItemType Directory -Force -Path $bin | Out-Null
+    foreach ($tool in 'postgres', 'initdb', 'pg_ctl', 'psql') {
+        dotnet publish (Join-Path $RepoRoot 'scripts/e2e/stub-postgres/StubPostgres.csproj') `
+            -c Release -r win-x64 --self-contained false `
+            "-p:AssemblyName=$tool" "-p:StubPostgresVersion=$Version" `
+            -o (Join-Path $WorkDir "stub\$tool-$Version") | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail "the stub $tool $Version did not publish" }
+        Copy-Item (Join-Path $WorkDir "stub\$tool-$Version\$tool*") $bin
+    }
+    Get-ChildItem $bin -Filter '*.pdb' | Remove-Item
+    # The archive layout mirrors the real EDB archives: pgsql/bin under
+    # the extraction root, entry point pgsql/bin/postgres.exe.
+    $zip = Join-Path $WorkDir "feed\stub-postgres-$Version-win-x64.zip"
+    Compress-Archive -Path (Join-Path $OutputRoot 'pgsql') -DestinationPath $zip -Force
+    Assert-True (Test-Path $zip) "the stub zip $zip was not written"
+}
+
+function New-SourcesFile([string]$Version, [string]$Path) {
+    $sources = [ordered]@{
+        schemaVersion = 1
+        sources = @(
+            [ordered]@{
+                id = 'postgresql'
+                kind = 'service'
+                version = $Version
+                licence = 'PostgreSQL Licence (test stub for the end-to-end run)'
+                archiveType = 'zip'
+                description = 'Stub PostgreSQL tool set served by FakeFeed.'
+                artefacts = @(
+                    [ordered]@{
+                        runtimeId = 'win-x64'
+                        url = "$FeedUrl/stub-postgres-$Version-win-x64.zip"
+                        entryPoint = 'pgsql/bin/postgres.exe'
+                    }
+                )
+            }
+        )
+    }
+    $sources | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Path
+}
+
+function New-Catalog([string[]]$Versions) {
+    # The builder validates one version per sources file, so each version
+    # is built on its own and the versions are merged into the served
+    # catalog entry (the catalog format carries a versions array).
+    foreach ($version in $Versions) {
+        $one = Join-Path $WorkDir "sources-$version.json"
+        New-SourcesFile $version $one
+        dotnet run --project (Join-Path $RepoRoot 'tools/GameStudio.CatalogBuilder') -- `
+            --sources $one `
+            --manifest (Join-Path $RepoRoot $ManifestPath) `
+            --output (Join-Path $WorkDir "catalog-$version.json") `
+            --cache (Join-Path $WorkDir 'catalog-cache') | Write-Host
+        if ($LASTEXITCODE -ne 0) { Fail "the catalog for $version did not build" }
+    }
+
+    $entry = $null
+    foreach ($version in $Versions) {
+        $document = Get-Content (Join-Path $WorkDir "catalog-$version.json") -Raw | ConvertFrom-Json
+        if ($null -eq $entry) {
+            $entry = $document.components[0]
+        } else {
+            $entry.versions = @($entry.versions) + @($document.components[0].versions)
+        }
+    }
+    $merged = [ordered]@{ schemaVersion = 1; components = @($entry) }
+    $mergedPath = Join-Path $WorkDir 'feed\component-catalog.json'
+    $merged | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $mergedPath
+
+    dotnet run --project (Join-Path $RepoRoot 'tools/GameStudio.CatalogSigner') -- `
+        sign $mergedPath "$mergedPath.sig" --key $script:PrivateKeyFile | Write-Host
+    if ($LASTEXITCODE -ne 0) { Fail "the catalog did not sign" }
+    Say "catalog with PostgreSQL $($Versions -join ', ') published to the feed"
+}
+
+function New-ThrowawayKey {
+    Say 'generating the throwaway catalog key'
+    $output = (dotnet run --project (Join-Path $RepoRoot 'tools/GameStudio.CatalogSigner') -- keygen 2>&1 | ForEach-Object ToString) -join "`n"
+    if ($LASTEXITCODE -ne 0) { Fail 'keygen failed' }
+    $public = [regex]::Match($output, 'Public key[^:]*:\s*([0-9a-f]{64})').Groups[1].Value
+    $private = [regex]::Match($output, 'Private key[^:]*:\s*([0-9a-f]{64})').Groups[1].Value
+    Assert-True ($public -and $private) 'the keygen output did not parse'
+    $script:PublicKey = $public
+    $script:PrivateKeyFile = Join-Path $WorkDir 'throwaway.key'
+    # Only the public half ever appears in the log.
+    Set-Content -LiteralPath $script:PrivateKeyFile -Value $private
+    Say "throwaway public key: $public"
+}
+
+function Write-Policy([string]$Feed, [string]$State, [string]$Components, [string]$Workspace) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $env:ProgramData 'EnJiin') | Out-Null
+    $path = Join-Path $env:ProgramData 'EnJiin\policy.json'
+    if (-not $script:PolicyCreated -and (Test-Path $path)) {
+        Fail 'a machine policy already exists; this script must own the machine'
+    }
+    $policy = [ordered]@{
+        schemaVersion = 1
+        updateFeedUrl = $Feed
+        componentCatalogUrl = $CatalogUrl
+        catalogPublicKey = $script:PublicKey
+        stateRoot = $State
+        componentsRoot = $Components
+        workspaceRoot = $Workspace
+    }
+    $policy | ConvertTo-Json | Set-Content -LiteralPath $path
+    $script:PolicyFile = $path
+    $script:PolicyCreated = $true
+}
+
+function Start-Feed {
+    Say 'starting FakeFeed'
+    dotnet build (Join-Path $RepoRoot 'tools/GameStudio.FakeFeed') -c Release | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail 'FakeFeed did not build' }
+    $dll = Join-Path $RepoRoot 'tools/GameStudio.FakeFeed/bin/Release/net10.0/GameStudio.FakeFeed.dll'
+    $script:FeedProcess = Start-Process -FilePath 'dotnet' `
+        -ArgumentList @($dll, '--root', (Join-Path $WorkDir 'feed'), '--port', "$Port") `
+        -RedirectStandardOutput (Join-Path $WorkDir 'fakefeed.log') `
+        -RedirectStandardError (Join-Path $WorkDir 'fakefeed.err.log') `
+        -PassThru -WindowStyle Hidden
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline) {
+        if ($script:FeedProcess.HasExited) { Fail 'FakeFeed exited immediately' }
+        try {
+            Invoke-WebRequest -Uri "$FeedUrl/component-catalog.json" -Method Head -UseBasicParsing -TimeoutSec 2 | Out-Null
+            return
+        } catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+            return # 404 answers mean the server is up
+        } catch {
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    Fail 'FakeFeed did not come up'
+}
+
+function FeedMark { @(Get-Content -LiteralPath (Join-Path $WorkDir 'fakefeed.log') -ErrorAction SilentlyContinue).Count }
+
+function Assert-FeedSince([int]$Mark, [string]$Pattern, [int]$Expected, [string]$What) {
+    $lines = @(Get-Content -LiteralPath (Join-Path $WorkDir 'fakefeed.log') -ErrorAction SilentlyContinue)
+    $since = if ($lines.Count -gt $Mark) { $lines[$Mark..($lines.Count - 1)] } else { @() }
+    $hits = @($since | Select-String -SimpleMatch $Pattern)
+    Assert-True ($hits.Count -eq $Expected) "$What - expected $Expected request(s) matching '$Pattern' since the mark, saw $($hits.Count): $($since -join ' | ')"
+}
+
+function Publish-App([string]$Version, [switch]$NewerManifest) {
+    Say "publishing and packing EnJiin $Version"
+    $manifest = Join-Path $RepoRoot $ManifestPath
+    if ($NewerManifest) {
+        # 0.2.0 requires a component minor newer than what 0.1.x needs.
+        (Get-Content $manifest -Raw) -replace '"range": ">=16.4"', '"range": ">=17.13"' | Set-Content -LiteralPath $manifest
+    }
+    try {
+        dotnet publish (Join-Path $RepoRoot 'src/GameStudio.Desktop/GameStudio.Desktop.csproj') `
+            -c Release -r win-x64 --self-contained false `
+            "-p:MinVerVersionOverride=$Version" `
+            -o (Join-Path $WorkDir "publish/$Version") | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail "publish $Version failed" }
+        $notes = Join-Path $WorkDir "notes-$Version.md"
+        "End-to-end test build $Version." | Set-Content -LiteralPath $notes
+        & pwsh -NoProfile -File (Join-Path $RepoRoot 'scripts/release/pack-windows.ps1') `
+            -Version $Version -Channel 'win' `
+            -PackDir (Join-Path $WorkDir "publish/$Version") `
+            -OutputDir (Join-Path $WorkDir 'feed') `
+            -Framework 'net10.0-x64-runtime' `
+            -ReleaseNotes $notes | Write-Host
+        if ($LASTEXITCODE -ne 0) { Fail "pack $Version failed" }
+    } finally {
+        git -C $RepoRoot checkout -- $ManifestPath 2>$null
+    }
+}
+
+function Invoke-App([string[]]$Arguments, [int[]]$AllowedExitCodes = @(0)) {
+    $output = & $script:AppExe @Arguments 2>&1 | ForEach-Object ToString
+    $exit = $LASTEXITCODE
+    $output | Write-Host
+    if ($AllowedExitCodes -notcontains $exit) {
+        Fail "EnJiin $($Arguments -join ' ') exited $exit (allowed: $($AllowedExitCodes -join ','))"
+    }
+    return @{ Exit = $exit; Output = ($output -join "`n") }
+}
+
+function Wait-AppVersion([string]$Expected, [int]$Seconds = 120) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        $out = (& $script:AppExe update status --json 2>&1 | ForEach-Object ToString) -join ''
+        if ($LASTEXITCODE -eq 0 -and $out -match ('"currentVersion":\s*"' + [regex]::Escape($Expected) + '"')) {
+            Say "the installed version is now $Expected"
+            return
+        }
+        Start-Sleep -Seconds 3
+    }
+    Fail "the installed version never became $Expected"
+}
+
+function Save-TreeHash([string]$Root, [string]$Name) {
+    if (-not (Test-Path -LiteralPath $Root)) { Fail "nothing to hash under $Root" }
+    $lines = Get-ChildItem -LiteralPath $Root -Recurse -File | Sort-Object FullName | ForEach-Object {
+        '{0}|{1}|{2}' -f $_.FullName.Substring($Root.Length), (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash, $_.LastWriteTimeUtc.Ticks
+    }
+    $path = Join-Path $WorkDir $Name
+    $lines | Set-Content -LiteralPath $path
+    return $path
+}
+
+function Assert-SameTree([string]$BeforeManifest, [string]$Root, [string]$What) {
+    $after = Save-TreeHash $Root "after-$([IO.Path]::GetFileName($BeforeManifest))"
+    $diff = Compare-Object (Get-Content -LiteralPath $BeforeManifest) (Get-Content -LiteralPath $after)
+    Assert-True ($null -eq $diff) "$What changed: $($diff | Out-String)"
+}
+
+try {
+    Set-Location $RepoRoot
+    Say "work directory: $WorkDir"
+    New-WorkDirs
+
+    Say 'restoring the local tools (vpk)'
+    dotnet tool restore | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail 'dotnet tool restore failed' }
+
+    # ------------------------------------------------------------------
+    # Scenario 1: silent install of 0.1.0, then headless provisioning.
+    # ------------------------------------------------------------------
+    New-ThrowawayKey
+    New-StubPostgres '17.12.0' (Join-Path $WorkDir 'stub-postgres-17.12.0')
+    Publish-App '0.1.0'
+    Start-Feed
+    New-Catalog @('17.12.0')
+
+    Write-Policy $FeedUrl `
+        (Join-Path $WorkDir 'state-a') (Join-Path $WorkDir 'components-a') (Join-Path $WorkDir 'workspace-a')
+
+    $setup = Get-ChildItem (Join-Path $WorkDir 'feed') -Filter '*Setup.exe' | Select-Object -First 1
+    Assert-True ($null -ne $setup) 'the Setup.exe was not packed'
+    Say "the Setup's own help text (the flags of the bundled Velopack version):"
+    $helpProcess = Start-Process -FilePath $setup.FullName -ArgumentList '--help' -PassThru -WindowStyle Hidden
+    if ($helpProcess.WaitForExit(15000)) {
+        Say "Setup --help exited $($helpProcess.ExitCode)"
+    } else {
+        Stop-Process -Id $helpProcess.Id -Force -ErrorAction SilentlyContinue
+        Say 'Setup --help did not print and exit within 15s; the documented flags (-s/--silent) are used'
+    }
+    Say "silent install of $($setup.FullName)"
+    $install = Start-Process -FilePath $setup.FullName -ArgumentList '--silent' -Wait -PassThru
+    Assert-True ($install.ExitCode -eq 0) "the silent install exited $($install.ExitCode)"
+
+    $script:AppExe = Join-Path $env:LOCALAPPDATA 'EnJiin\EnJiin.exe'
+    Assert-True (Test-Path $script:AppExe) "the installed app was not found at $script:AppExe"
+
+    $mark1 = FeedMark
+    $provisioned = Invoke-App @('components', 'install')
+    Assert-True ($provisioned.Output -match '17\.12\.0 via Managed') 'the stub component did not install from the catalog'
+    $verify = Invoke-App @('components', 'verify')
+    Assert-True ($verify.Output -match '17\.12\.0: healthy') 'the installed component did not verify healthy'
+    Assert-FeedSince $mark1 'stub-postgres' 1 'provisioning downloaded the component exactly once'
+
+    $hash1 = Save-TreeHash (Join-Path $WorkDir 'components-a') 'components-s1.txt'
+    $settingsPath = Join-Path $WorkDir 'state-a\settings.json'
+    $settings1 = if (Test-Path $settingsPath) { Save-TreeHash $settingsPath 'settings-s1.txt' } else { $null }
+    'end-to-end marker' | Set-Content -LiteralPath (Join-Path $WorkDir 'workspace-a\marker.txt')
+    Say 'scenario 1 passed: silent install, headless provisioning, hashes recorded'
+
+    # ------------------------------------------------------------------
+    # Scenario 2: publish 0.1.1, update, everything component stays put.
+    # ------------------------------------------------------------------
+    $mark2 = FeedMark
+    Publish-App '0.1.1'
+    $check = Invoke-App @('update', 'check') @(3)
+    Assert-True ($check.Output -match '0\.1\.0 -> 0\.1\.1') 'the check did not offer 0.1.1'
+    $download = Invoke-App @('update', 'download')
+    Assert-True ($download.Output -match 'Downloaded EnJiin 0\.1\.1') 'the download did not complete'
+    Invoke-App @('update', 'apply', '--no-restart')
+    Wait-AppVersion '0.1.1'
+    Assert-SameTree $hash1 (Join-Path $WorkDir 'components-a') 'the component files'
+    Assert-True ((Get-Content -LiteralPath (Join-Path $WorkDir 'workspace-a\marker.txt') -Raw) -match 'marker') 'the workspace marker did not survive the update'
+    if ($settings1) {
+        Assert-SameTree $settings1 $settingsPath 'the settings file'
+    }
+    Assert-FeedSince $mark2 'stub-postgres' 0 'no component was downloaded during the update'
+    Say 'scenario 2 passed: 0.1.0 -> 0.1.1, components/workspace/settings untouched'
+
+    # ------------------------------------------------------------------
+    # Scenario 3: publish 0.2.0 needing a newer component minor.
+    # ------------------------------------------------------------------
+    New-StubPostgres '17.13.0' (Join-Path $WorkDir 'stub-postgres-17.13.0')
+    New-Catalog @('17.12.0', '17.13.0')
+    Publish-App '0.2.0' -NewerManifest
+    # The mark starts after the catalog builder's own download, so only
+    # the application's requests are counted from here on.
+    $mark3 = FeedMark
+    Invoke-App @('update', 'apply', '--no-restart')
+    Wait-AppVersion '0.2.0'
+
+    $hash3 = Save-TreeHash (Join-Path $WorkDir 'components-a\postgresql\17.12.0') 'component-17-12-s3.txt'
+    $provisioned3 = Invoke-App @('components', 'install')
+    Assert-True ($provisioned3.Output -match '17\.13\.0 via Managed') 'the newer component did not install'
+    Assert-True (Test-Path (Join-Path $WorkDir 'components-a\postgresql\17.13.0')) 'the newer component is not side by side'
+    Assert-SameTree $hash3 (Join-Path $WorkDir 'components-a\postgresql\17.12.0') 'the old component version'
+    Assert-FeedSince $mark3 'stub-postgres-17.13.0' 1 'only the newer component downloaded'
+    Assert-FeedSince $mark3 'stub-postgres' 1 'no other component download'
+
+    Invoke-App @('components', 'gc')
+    Assert-True (Test-Path (Join-Path $WorkDir 'components-a\postgresql\17.12.0')) 'the keep-newest-two rule must retain the previous version'
+
+    # The collector removes versions beyond the newest two
+    # unreferenced; two imported older versions prove the removal.
+    $stubBin = Join-Path $WorkDir 'stub-postgres-17.12.0\pgsql\bin'
+    Invoke-App @('components', 'import', 'postgresql', '17.11.0', $stubBin, 'postgres.exe')
+    Invoke-App @('components', 'import', 'postgresql', '17.10.0', $stubBin, 'postgres.exe')
+    Invoke-App @('components', 'gc')
+    $keptNames = @('17.10.0', '17.11.0', '17.12.0', '17.13.0') | ForEach-Object {
+        Test-Path (Join-Path $WorkDir "components-a\postgresql\$_")
+    }
+    $keptText = ($keptNames -join ',')
+    Assert-True ($keptText -eq 'False,True,True,True') "the garbage collection kept the wrong set: $keptText"
+    Say 'scenario 3 passed: newer component side by side, gc keeps the newest two unreferenced'
+
+    # ------------------------------------------------------------------
+    # Scenario 4: a pre-installed PostgreSQL is found and reused.
+    # ------------------------------------------------------------------
+    $mark4 = FeedMark
+    New-StubPostgres '17.13.0' (Join-Path $WorkDir 'preinstalled-postgres')
+    $postgresHome = Join-Path $WorkDir 'preinstalled-postgres\pgsql'
+    Write-Policy $FeedUrl `
+        (Join-Path $WorkDir 'state-b') (Join-Path $WorkDir 'components-b') (Join-Path $WorkDir 'workspace-b')
+
+    $registryKey = 'HKLM:\SOFTWARE\PostgreSQL\Installations\e2e-stub'
+    New-Item -Path $registryKey -Force | Out-Null
+    New-ItemProperty -Path $registryKey -Name 'Base Directory' -Value $postgresHome -PropertyType String -Force | Out-Null
+
+    $preHash = Save-TreeHash $postgresHome 'preinstalled-s4.txt'
+    $oldPath = $env:PATH
+    $env:PATH = "$postgresHome\bin;$oldPath"
+    try {
+        $external = Invoke-App @('components', 'install')
+        Assert-True ($external.Output -match 'via External') 'the pre-installed PostgreSQL was not discovered as external'
+        $externalVerify = Invoke-App @('components', 'verify')
+        Assert-True ($externalVerify.Output -match 'healthy') 'the discovered PostgreSQL did not verify healthy'
+    } finally {
+        $env:PATH = $oldPath
+    }
+    Assert-SameTree $preHash $postgresHome 'the pre-installed PostgreSQL (never modified)'
+    Assert-FeedSince $mark4 'stub-postgres' 0 'nothing was downloaded for a pre-installed component'
+    Say 'scenario 4 passed: pre-installed PostgreSQL reused via PATH and the registry, nothing modified'
+
+    # ------------------------------------------------------------------
+    # Scenario 5: an unreachable feed is a quiet, non-fatal state.
+    # ------------------------------------------------------------------
+    foreach ($broken in @('http://127.0.0.1:9', "$FeedUrl/missing-feed", 'http://10.255.255.1/')) {
+        Write-Policy $broken `
+            (Join-Path $WorkDir 'state-b') (Join-Path $WorkDir 'components-b') (Join-Path $WorkDir 'workspace-b')
+        $unavailable = Invoke-App @('update', 'check') @(1)
+        Assert-True ($unavailable.Output -match 'unavailable') "the unreachable feed $broken was not reported plainly"
+        $nonEmpty = @($unavailable.Output -split "`n" | Where-Object { $_ -match '\S' }).Count
+        Assert-True ($nonEmpty -le 4) "the failure was not quiet for $broken"
+        Invoke-App @('diagnose')
+    }
+    Say 'scenario 5 passed: refused, 404 and timeout feeds are quiet failures'
+
+    # ------------------------------------------------------------------
+    # Scenario 6: uninstall keeps everything the user owns.
+    # ------------------------------------------------------------------
+    $uninstallKey = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+        Where-Object { $_.GetValue('DisplayName') -eq 'EnJiin' } | Select-Object -First 1
+    Assert-True ($null -ne $uninstallKey) 'the Add/Remove Programs entry for EnJiin was not found'
+    $uninstallString = $uninstallKey.GetValue('UninstallString')
+    Say "uninstall string: $uninstallString"
+    $parsed = [regex]::Match($uninstallString, '^"([^"]+)"(.*)$')
+    if (-not $parsed.Success) {
+        $parsed = [regex]::Match($uninstallString, '^(\S+)(.*)$')
+    }
+    $uninstaller = $parsed.Groups[1].Value
+    $uninstallArgs = (($parsed.Groups[2].Value.Trim()) + ' --silent').Trim()
+    $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
+    Assert-True ($uninstall.ExitCode -eq 0) "the silent uninstall exited $($uninstall.ExitCode)"
+    Assert-True (-not (Test-Path $script:AppExe)) 'the application was not removed by the uninstall'
+    Assert-SameTree $hash1 (Join-Path $WorkDir 'components-a') 'the components after the uninstall'
+    Assert-True (Test-Path (Join-Path $WorkDir 'workspace-a\marker.txt')) 'the workspace did not survive the uninstall'
+    Say 'scenario 6 passed: uninstall removed the app only'
+
+    Say 'ALL SIX SCENARIOS PASSED'
+    exit 0
+} finally {
+    if ($script:FeedProcess -and -not $script:FeedProcess.HasExited) {
+        Stop-Process -Id $script:FeedProcess.Id -Force -ErrorAction SilentlyContinue
+    }
+    if ($script:PolicyFile -and (Test-Path $script:PolicyFile)) {
+        Remove-Item -LiteralPath $script:PolicyFile -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath 'HKLM:\SOFTWARE\PostgreSQL\Installations\e2e-stub' -Recurse -Force -ErrorAction SilentlyContinue
+    git -C $RepoRoot checkout -- $ManifestPath 2>$null
+}

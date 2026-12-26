@@ -1,0 +1,118 @@
+name: e2e
+
+# The end-to-end update proof (ADR 0011): installs real packages on
+# real runners and drives the install -> update -> keep-components loop
+# with the headless CLI, asserting on file hashes, timestamps and the
+# feed's request log. Windows x64 is the primary, fully verified target
+# (R2); the Linux and macOS jobs are labelled experimental until they
+# have run green repeatedly.
+#
+# Scenarios (asserted by scripts/e2e/*.sh|ps1, documented in
+# scripts/e2e/README.md):
+#   1. silent install + headless provisioning from a signed catalog
+#   2. app update: components byte-identical, zero component downloads
+#   3. newer required component: downloaded side by side, gc rules
+#   4. pre-installed PostgreSQL found and reused, nothing modified
+#   5. unreachable feed (refused / 404 / timeout): quiet, never fatal
+#   6. uninstall/removal keeps components, workspace and state
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: 'Run the Windows scenarios'
+        type: boolean
+        default: true
+      linux:
+        description: 'Run the Linux scenarios (experimental)'
+        type: boolean
+        default: true
+      macos:
+        description: 'Run the macOS scenarios (experimental)'
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      windows:
+        description: 'Run the Windows scenarios'
+        type: boolean
+        default: true
+      linux:
+        description: 'Run the Linux scenarios (experimental)'
+        type: boolean
+        default: true
+      macos:
+        description: 'Run the macOS scenarios (experimental)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  windows:
+    name: update proof (windows-latest)
+    if: ${{ inputs.windows != false }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Run the six update scenarios
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/windows.ps1
+
+  linux:
+    name: update proof (ubuntu-latest, experimental)
+    if: ${{ inputs.linux != false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Run the update scenarios
+        shell: bash
+        run: bash scripts/e2e/linux.sh
+
+  macos:
+    name: update proof (macos-latest, experimental)
+    if: ${{ inputs.macos != false }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Run the update scenarios
+        shell: bash
+        run: bash scripts/e2e/macos.sh

@@ -609,3 +609,15 @@ jobs:
         run: |
           echo "::notice::Dry run complete - nothing was published. Artifacts are attached to this workflow run:"
           ls -la release | head -40
+
+  e2e:
+    # The end-to-end update proof runs with every dry run (on-demand
+    # runs of .github/workflows/e2e.yml are the other entry point), so
+    # the publish path a real release takes is rehearsed together with
+    # the install -> update -> keep-components proof.
+    name: end-to-end update proof
+    if: ${{ needs.prepare.outputs.dry-run == 'true' }}
+    needs: [prepare, test-gate]
+    uses: ./.github/workflows/e2e.yml
+    permissions:
+      contents: read
