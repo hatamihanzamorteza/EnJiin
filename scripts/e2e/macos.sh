@@ -388,10 +388,13 @@ say 'scenario 3 passed: newer component side by side, gc keeps the newest two un
 # Scenario 4: a pre-installed PostgreSQL on PATH is found and reused
 # (the registry candidate is Windows-only).
 # ----------------------------------------------------------------------
-new_stub_postgres 17.13.0 "${WORK_DIR}/preinstalled-postgres"
+# Reuse the 17.13.0 stub built for scenario 3 instead of rebuilding it:
+# a rebuild rewrites the feed's zip with a new hash the published
+# catalog no longer records, and a later download (the unattended
+# first run of scenario 6) would fail the hash check.
 write_policy "$FEED_URL" "${WORK_DIR}/state-b" "${WORK_DIR}/components-b" "${WORK_DIR}/workspace-b"
 
-postgres_home="${WORK_DIR}/preinstalled-postgres/pgsql"
+postgres_home="${WORK_DIR}/stub-postgres-17.13.0/pgsql"
 pre_hash=$(save_tree_hash "$postgres_home" 'preinstalled-s4.txt')
 mark4=$(feed_mark)
 PATH_PREPEND="$postgres_home/bin:$PATH"
@@ -455,7 +458,8 @@ grep -q "${WORK_DIR}/components-c" "${ANCHOR}/bootstrap.json" \
 # The component was fetched exactly once into the fresh store, and the
 # managed database cluster was initialized and stopped again.
 assert_feed_since "$mark6" 'stub-postgres' 1 'the unattended first run downloaded the component exactly once'
-ls "${WORK_DIR}/components-c/postgresql/17.12.0/pgsql/bin/enjiin-stub-postgres" >/dev/null 2>&1 \
+# The installed 0.2.0 requires the newer component minor (17.13.0).
+ls "${WORK_DIR}/components-c/postgresql/17.13.0/pgsql/bin/enjiin-stub-postgres" >/dev/null 2>&1 \
     || die 'the stub PostgreSQL was not installed into the components store'
 [ -f "${WORK_DIR}/state-c/database/cluster/PG_VERSION" ] \
     || die 'the managed database cluster was not initialized'

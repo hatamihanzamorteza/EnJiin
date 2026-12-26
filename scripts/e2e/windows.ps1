@@ -449,8 +449,11 @@ try {
     # Scenario 4: a pre-installed PostgreSQL is found and reused.
     # ------------------------------------------------------------------
     $mark4 = FeedMark
-    New-StubPostgres '17.13.0' (Join-Path $WorkDir 'preinstalled-postgres')
-    $postgresHome = Join-Path $WorkDir 'preinstalled-postgres\pgsql'
+    # Reuse the 17.13.0 stub built for scenario 3 instead of rebuilding
+    # it: a rebuild rewrites the feed's zip with a new hash the
+    # published catalog no longer records, and a later download (the
+    # unattended first run of scenario 6) would fail the hash check.
+    $postgresHome = Join-Path $WorkDir 'stub-postgres-17.13.0\pgsql'
     Write-Policy $FeedUrl `
         (Join-Path $WorkDir 'state-b') (Join-Path $WorkDir 'components-b') (Join-Path $WorkDir 'workspace-b')
 
