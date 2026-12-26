@@ -9,7 +9,7 @@
 
       <StackPanel Spacing="4">
         <TextBlock Text="Workspace root" Classes="fieldLabel" />
-        <TextBox Text="{Binding WorkspaceRoot}" Watermark="The folder your game projects are generated in" />
+        <TextBox Text="{Binding WorkspaceRoot}" PlaceholderText="The folder your game projects are generated in" />
       </StackPanel>
 
       <StackPanel Spacing="4">
@@ -22,8 +22,8 @@
       <StackPanel Spacing="4" IsVisible="{Binding IsExternalDatabase}">
         <TextBlock Text="External connection string" Classes="fieldLabel" />
         <TextBox Text="{Binding ExternalConnectionString}"
-                 Watermark="Host=localhost;Port=5432;Database=gamestudio;..."
-                 UseFloatingWatermark="True" />
+                 PlaceholderText="Host=localhost;Port=5432;Database=gamestudio;..."
+                 UseFloatingPlaceholder="True" />
         <TextBlock Text="Stored in the OS secret store, never in a plain-text file."
                    Classes="hintText" TextWrapping="Wrap" />
       </StackPanel>

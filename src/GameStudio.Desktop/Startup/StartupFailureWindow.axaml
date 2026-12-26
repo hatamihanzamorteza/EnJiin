@@ -42,11 +42,11 @@
                            IsChecked="{Binding UseExternalDatabase, Mode=TwoWay}" />
             </StackPanel>
             <TextBox x:Name="ExternalConnectionBox"
-                     Watermark="External connection string, e.g. Host=localhost;Port=5432;Database=gamestudio;Username=postgres;Password=..."
+                     PlaceholderText="External connection string, e.g. Host=localhost;Port=5432;Database=gamestudio;Username=postgres;Password=..."
                      Text="{Binding ExternalConnectionString, Mode=TwoWay}"
                      IsEnabled="{Binding UseExternalDatabase}" />
             <TextBox x:Name="PostgresDirectoryBox"
-                     Watermark="Existing PostgreSQL directory for the managed database (optional), e.g. C:\Program Files\PostgreSQL\17"
+                     PlaceholderText="Existing PostgreSQL directory for the managed database (optional), e.g. C:\Program Files\PostgreSQL\17"
                      Text="{Binding PostgresDirectory, Mode=TwoWay}"
                      IsEnabled="{Binding UseManagedDatabase}" />
             <Button x:Name="RetryButton"
