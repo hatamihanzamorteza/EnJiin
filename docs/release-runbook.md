@@ -48,19 +48,16 @@ Fail-closed gates (a real release fails, a dry run logs a notice):
   `MACOS_SIGN_TEMPLATE`) is optional until you set
   `REQUIRES_SIGNING`; unsigned builds are labelled development builds.
 
-## One-time owner setup (not done yet - the automation cannot do these)
+## One-time owner setup
 
-1. Generate the catalog signing key pair:
-   `dotnet run --project tools/GameStudio.CatalogSigner -- keygen`
-   - Embed the printed **public** key (64 hex) in
-     `src/GameStudio.Desktop/ProductInfo.cs`
-     (`CatalogPublicKey`), commit.
-   - Add the **private** key (64 hex) as the repository secret
-     `CATALOG_SIGNING_KEY` (Settings > Secrets and variables >
-     Actions).
-   - Keep an offline copy of the private key (password manager or
-     air-gapped storage). **Never commit it.** Rotating it means a new
-     release and every installed app trusting the new key.
+1. Catalog signing key pair: **done** (ADR 0010). The public key is
+   embedded in `ProductInfo.CatalogPublicKey`; the private key lives
+   only as the `CATALOG_SIGNING_KEY` repository secret. To rotate:
+   run `dotnet run --project tools/GameStudio.CatalogSigner -- keygen`,
+   replace the constant, update the secret (Settings > Secrets and
+   variables > Actions), publish the next release. Keep an offline
+   copy of the private key (password manager or air-gapped storage);
+   **never commit it.**
 2. Decide on code signing: either configure `VPK_SIGN_ARGS` (Windows
    Authenticode or Azure Trusted Signing) and `MACOS_SIGN_TEMPLATE`
    (Developer ID + notarization) secrets, or accept labelled unsigned

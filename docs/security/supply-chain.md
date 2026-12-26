@@ -53,10 +53,11 @@ archives the catalog points at. Each has a distinct trust chain.
 
 ## Known limitations (stated, not hidden)
 
-- The current catalog signing key is a placeholder (all zero) - the
-  fail-closed state until the owner generates the real pair (see the
-  release runbook). In that state no catalog is trusted, so no
-  component downloads happen.
+- The catalog signing key pair is real (ADR 0010): the public key is
+  embedded in `ProductInfo.CatalogPublicKey`, the private key lives
+  only as the `CATALOG_SIGNING_KEY` repository secret. Compromise of
+  the repository secret equals compromise of catalog authenticity;
+  rotating the pair and shipping a release recovers.
 - Windows/macOS packages are unsigned until the owner configures code
   signing; unsigned builds are labelled.
 - Build provenance is unavailable while the repository is private.
