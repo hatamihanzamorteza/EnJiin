@@ -187,19 +187,44 @@ function Start-Feed {
         -RedirectStandardOutput (Join-Path $WorkDir 'fakefeed.log') `
         -RedirectStandardError (Join-Path $WorkDir 'fakefeed.err.log') `
         -PassThru -WindowStyle Hidden
-    $deadline = (Get-Date).AddSeconds(30)
+    $deadline = (Get-Date).AddSeconds(45)
     while ((Get-Date) -lt $deadline) {
-        if ($script:FeedProcess.HasExited) { Fail 'FakeFeed exited immediately' }
+        if ($script:FeedProcess.HasExited) {
+            Dump-Diagnostics
+            Fail "FakeFeed exited immediately with code $($script:FeedProcess.ExitCode)"
+        }
         try {
-            Invoke-WebRequest -Uri "$FeedUrl/component-catalog.json" -Method Head -UseBasicParsing -TimeoutSec 2 | Out-Null
+            # The probe fetches the real artefact: a 200 here proves the
+            # listener, the root and the file all line up before anything
+            # else depends on them.
+            Invoke-WebRequest -Uri "$FeedUrl/stub-postgres-17.12.0-win-x64.zip" `
+                -Method Get -UseBasicParsing -TimeoutSec 5 -OutFile (Join-Path $WorkDir 'probe.zip')
             return
-        } catch [Microsoft.PowerShell.Commands.HttpResponseException] {
-            return # 404 answers mean the server is up
         } catch {
             Start-Sleep -Milliseconds 500
         }
     }
-    Fail 'FakeFeed did not come up'
+    Dump-Diagnostics
+    Fail 'FakeFeed did not serve the stub archive within 45 seconds'
+}
+
+function Dump-Diagnostics {
+    Say '--- diagnostics --------------------------------------------------'
+    foreach ($log in 'fakefeed.log', 'fakefeed.err.log') {
+        $path = Join-Path $WorkDir $log
+        if (Test-Path $path) {
+            Say "--- $log (last 40 lines):"
+            Get-Content -LiteralPath $path -Tail 40 | Write-Host
+        }
+    }
+    Say '--- feed directory:'
+    if (Test-Path (Join-Path $WorkDir 'feed')) {
+        Get-ChildItem (Join-Path $WorkDir 'feed') | ForEach-Object { Say "  $($_.Name) ($($_.Length) bytes)" }
+    }
+    if ($script:FeedProcess) {
+        Say "FakeFeed process: exited=$($script:FeedProcess.HasExited) code=$($script:FeedProcess.ExitCode)"
+    }
+    Say '--- end diagnostics ----------------------------------------------'
 }
 
 function FeedMark { @(Get-Content -LiteralPath (Join-Path $WorkDir 'fakefeed.log') -ErrorAction SilentlyContinue).Count }
@@ -448,6 +473,9 @@ try {
 
     Say 'ALL SIX SCENARIOS PASSED'
     exit 0
+} catch {
+    Dump-Diagnostics
+    throw
 } finally {
     if ($script:FeedProcess -and -not $script:FeedProcess.HasExited) {
         Stop-Process -Id $script:FeedProcess.Id -Force -ErrorAction SilentlyContinue

@@ -179,13 +179,20 @@ start_feed() {
     dotnet "$dll" --root "${WORK_DIR}/feed" --port "$PORT" \
         > "${WORK_DIR}/fakefeed.log" 2> "${WORK_DIR}/fakefeed.err.log" &
     FEED_PROCESS=$!
-    for _ in $(seq 1 30); do
-        if curl -s -o /dev/null --max-time 2 "${FEED_URL}/component-catalog.json"; then return 0; fi
+    # The probe fetches the real artefact: a 200 here proves the
+    # listener, the root and the file all line up.
+    for _ in $(seq 1 60); do
+        if curl -s -f -o /dev/null --max-time 5 "${FEED_URL}/stub-postgres-17.12.0-linux-x64.zip"; then
+            return 0
+        fi
+        if ! kill -0 "$FEED_PROCESS" 2>/dev/null; then
+            dump_diagnostics
+            die 'FakeFeed exited immediately'
+        fi
         sleep 0.5
     done
-    # A 404 answer still means the server is up.
-    if curl -s -o /dev/null --max-time 2 "${FEED_URL}/"; then return 0; fi
-    die 'FakeFeed did not come up'
+    dump_diagnostics
+    die 'FakeFeed did not serve the stub archive within 30 seconds'
 }
 
 publish_app() {
@@ -246,8 +253,26 @@ cleanup() {
 trap cleanup EXIT
 
 cd "$REPO_ROOT"
+# Everything downstream (the policy, the app, the feed) needs absolute
+# paths; mktemp -d in the repository root returns a relative one.
+mkdir -p "$WORK_DIR"
+WORK_DIR="$(cd "$WORK_DIR" && pwd)"
 say "work directory: $WORK_DIR"
 mkdir -p "${WORK_DIR}"/{feed,state-a,components-a,workspace-a,state-b,components-b,workspace-b,publish,catalog-cache,stub}
+
+dump_diagnostics() {
+    echo '[e2e] --- diagnostics ----------------------------------------------'
+    for log in fakefeed.log fakefeed.err.log; do
+        if [ -f "${WORK_DIR}/${log}" ]; then
+            echo "[e2e] --- ${log} (last 40 lines):"
+            tail -40 "${WORK_DIR}/${log}"
+        fi
+    done
+    echo '[e2e] --- feed directory:'
+    ls -la "${WORK_DIR}/feed" 2>/dev/null || true
+    echo '[e2e] --- end diagnostics ----------------------------------------'
+}
+trap 'dump_diagnostics' ERR
 
 say 'installing squashfs-tools (the AppImage pack requirement)'
 if ! command -v mksquashfs >/dev/null; then

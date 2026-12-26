@@ -129,9 +129,12 @@ public static class Program
             if (!path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal) || !File.Exists(path))
             {
                 response.StatusCode = (int)HttpStatusCode.NotFound;
-                Log(context, 404, 9);
                 response.ContentLength64 = 9;
-                response.OutputStream.Write("not found"u8);
+                Log(context, 404, 9);
+                if (!string.Equals(request.HttpMethod, "HEAD", StringComparison.OrdinalIgnoreCase))
+                {
+                    response.OutputStream.Write("not found"u8);
+                }
                 return;
             }
 
@@ -161,21 +164,28 @@ public static class Program
                 }
             }
 
+            var isHead = string.Equals(request.HttpMethod, "HEAD", StringComparison.OrdinalIgnoreCase);
             if (isRange)
             {
                 response.StatusCode = (int)HttpStatusCode.PartialContent;
                 response.AddHeader("Content-Range", $"bytes {from}-{to}/{total}");
                 response.ContentLength64 = to - from + 1;
                 Log(context, 206, to - from + 1);
-                CopyRange(path, response, from, to);
+                if (!isHead)
+                {
+                    CopyRange(path, response, from, to);
+                }
             }
             else
             {
                 response.StatusCode = (int)HttpStatusCode.OK;
                 response.ContentLength64 = total;
                 Log(context, 200, total);
-                using var file = File.OpenRead(path);
-                file.CopyTo(response.OutputStream);
+                if (!isHead)
+                {
+                    using var file = File.OpenRead(path);
+                    file.CopyTo(response.OutputStream);
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or HttpListenerException)
