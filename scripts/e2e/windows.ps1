@@ -544,13 +544,16 @@ try {
     Assert-True ((Get-Content -LiteralPath $settingsC -Raw) -match '"FirstRunCompleted":\s*true') 'the first run was not recorded as completed'
 
     # The bootstrap pointer pins the resolved roots for every later
-    # launch (the same anchor the GUI and the CLI read).
+    # launch (the same anchor the GUI and the CLI read). The file is
+    # parsed rather than matched as text: JSON escapes the path
+    # separators, which on Windows breaks a plain text comparison.
     $anchor = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'EnJiinData'
     $bootstrap = Join-Path $anchor 'bootstrap.json'
     Assert-True (Test-Path $bootstrap) 'the bootstrap pointer was not written'
-    $bootstrapText = Get-Content -LiteralPath $bootstrap -Raw
-    Assert-True ($bootstrapText -match [regex]::Escape((Join-Path $WorkDir 'state-c'))) 'the bootstrap pointer does not name the state root'
-    Assert-True ($bootstrapText -match [regex]::Escape((Join-Path $WorkDir 'components-c'))) 'the bootstrap pointer does not name the components root'
+    $pointer = Get-Content -LiteralPath $bootstrap -Raw | ConvertFrom-Json
+    Assert-True ($pointer.stateRoot -eq (Join-Path $WorkDir 'state-c')) 'the bootstrap pointer does not name the state root'
+    Assert-True ($pointer.componentsRoot -eq (Join-Path $WorkDir 'components-c')) 'the bootstrap pointer does not name the components root'
+    Assert-True ($pointer.workspaceRoot -eq (Join-Path $WorkDir 'workspace-c')) 'the bootstrap pointer does not name the workspace root'
 
     # The component was fetched exactly once into the fresh store.
     Assert-FeedSince $mark6 'stub-postgres' 1 'the unattended first run downloaded the component exactly once'
