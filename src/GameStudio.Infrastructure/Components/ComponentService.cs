@@ -341,6 +341,25 @@ public sealed class ComponentService : IComponentService, IComponentLocator
 
         var (version, artefact) = selection.Value;
 
+        // The anti-rollback gate: a machine that already holds a newer
+        // version of this component never installs an older one from a
+        // catalog - even a correctly signed one. A stale (or hostile)
+        // feed offering last year's version must not become this
+        // machine's working component; re-downloading exactly what is
+        // installed (a repair) still passes, and an explicit
+        // downgrade goes through removing the newer install first.
+        var newestInstalled = _store.FindAll(requirement.Id)
+            .Select(stored => stored.Version)
+            .OrderByDescending(candidate => candidate)
+            .FirstOrDefault();
+        if (newestInstalled is not null && newestInstalled.CompareTo(version) > 0)
+        {
+            return Unusable(requirement,
+                $"This machine already has '{requirement.Id}' {newestInstalled}, which is newer than the " +
+                $"{version} the catalog offers; a component never rolls back to an older version. " +
+                "Remove the newer installation first (Settings > Storage) if that is really intended." + why);
+        }
+
         // The consent gate: a download nobody asked for runs only under
         // standing consent (same component, same major, no more bytes than
         // approved) or a machine policy of allow; anything else must be

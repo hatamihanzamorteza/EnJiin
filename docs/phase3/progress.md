@@ -504,8 +504,123 @@ limit, not a code failure. Consequences and the way out:
   beside it, because the update feed serves one package per channel
   and a tar.xz could never self-update.
 
+## P6 - the quality audit and hardening pass
+
+- **The audit** (`docs/qa/phase3-code-audit.md`): automated sweeps
+  (no leftover markers, no empty catches, no sleeps, no stray
+  `async void`) plus a manual read of every finding, each fixed or
+  accepted with its reason.
+- **Two HIGH findings, both fixed with tests**: a catalog URL
+  configured through the policy or the environment now must be HTTPS
+  (loopback HTTP serves the local test feed; everything else is "no
+  feed", never silently the default), and **component anti-rollback**
+  - a machine never installs a component version older than the
+  newest one it already holds, even from a correctly signed catalog;
+  a real downgrade goes through removing the newer install first, in
+  Settings.
+- **The coverage ratchet**: `scripts/coverage-ratchet.sh` records
+  line-coverage floors per assembly in `scripts/coverage-floors.json`
+  and fails below them; the floors start at today's measured numbers
+  (Domain 99.8%, Application 82.5%, Infrastructure 75.4%, Components
+  59.1%, Persistence 48.2%, SharedKernel 93.3%) and only move up.
+  Stryker.NET mutation testing stays a follow-up: it needs its own
+  run window and a decision about which assemblies earn it.
+- **The headless view harness was attempted and not shipped** (the
+  full story is in the audit and ADR 0017): Avalonia 12's headless
+  xunit integration forces a second unit-test framework version into
+  the solution and its build did not complete in the development
+  environment; the views keep their build-time compiled bindings,
+  view-model tests and e2e proof coverage.
+- **Localization decided (ADR 0017)**: English only, with the rules
+  that keep a future localization a string-extraction pass and the
+  CLI and logs permanently in English.
+- **Workflow hardening**: every job in every workflow now carries an
+  explicit `timeout-minutes` (a hung job burns at most its ceiling,
+  not six hours of quota).
+- **Performance budgets** (`docs/performance-budgets.md`): first run,
+  updates, startup, build and release - each with the number, and
+  where the number is measured.
+- Verified locally: build with zero warnings, all suites green (654
+  tests; the 6 real-server proofs skip without a server), the format
+  gate clean, the coverage ratchet green, every changed YAML parses.
+
+## The acceptance tests
+
+The phase brief's acceptance list, checked against reality:
+
+1. Install on a clean machine, first run, wizard provisions and the
+   database starts - **proven** by the e2e "first run" scenario on
+   all three OSes (green through c0bb8dc; the branch tip is verified
+   locally and awaits one green CI pass once Actions capacity is
+   restored - see the CI status section).
+2. Update to a newer build, components kept - **proven** by the
+   "keep-components" and "newer-component" e2e scenarios (scenario 8
+   covers the standing-consent re-download).
+3. Headless `--first-run --accept-defaults` - **proven** by the e2e
+   scripts and the headless first-run tests; exit codes 0/1 and the
+   one-line-per-outcome output contract.
+4. Data safety: no silent major switch, no delete-and-reinit, the
+   reversible upgrade flow - **proven** by the provisioner guard
+   tests, the upgrade-flow tests and the real 16-to-17 upgrade in the
+   real-postgres workflow.
+5. Consent: nothing downloads without the ticked box or standing
+   consent - **proven** by the consent-policy and integration tests
+   and the wizard tests.
+6. The release rehearsal: draft, verify, un-draft; the dry run walks
+   the same path and deletes itself; the beta rehearsal is written in
+   the runbook - **the workflows are verified structurally (YAML and
+   embedded scripts parse; the flow is the same one that was green
+   through c0bb8dc plus the new draft-verify steps, which run only on
+   a tag push)**. The first real dry run after Actions capacity is
+   restored exercises them end to end.
+
+## The final report (section 5, plain words)
+
+Phase 3 set out to make a commercial desktop product out of a
+buildable app: the first run had to work on a clean machine without
+guesswork, updates had to be provable, data had to be safe, and the
+release path had to rehearse itself before users see anything. That
+is where the branch stands:
+
+- **The first run** is a consent-driven wizard - storage locations
+  validated against the real disk, one row per component with the
+  exact download size and a ticked consent box, an external database
+  mode whose connection string lives only in the OS credential store,
+  provisioning with progress, cancel and retry - and the same wizard
+  runs unattended through `--first-run --accept-defaults`. A failing
+  first run no longer shows a dead end: the recovery flow reopens
+  the wizard at the step that failed.
+- **Data safety**: the managed PostgreSQL cluster's version pins
+  every later decision; nothing re-initializes or deletes a data
+  directory, ever; a major upgrade is an explicit, reversible flow
+  with a backup and a verified swap. The stateful component never
+  rolls back and never changes major silently.
+- **Updates** are proven, not promised: real packages installed and
+  updated on real runners on three operating systems, seven scenarios
+  plus the newer-component one, exit codes a script can rely on. The
+  release pipeline publishes drafts, verifies every asset byte for
+  byte from its final URLs - checksums, the catalog signature, the
+  update feeds - and only then lets a client see anything; the dry
+  run rehearses the whole path and deletes itself.
+- **The Settings pages** complete the loop: the storage table with
+  verify, repair, relocate-with-rollback and remove; updates; the
+  database status; about with the SBOM, the notices and now the
+  licence shipped inside every installer; diagnostics with redacted
+  output.
+- **The owner's homework**, in one place (the runbook): run the key
+  ceremony and store the encrypted backup, decide on code signing,
+  run the preflight, rehearse on the beta channel, then tag the
+  stable release. One thing needs the owner's wallet or a decision:
+  the repository's GitHub Actions minutes ran out mid-phase, so the
+  branch's final three-OS CI evidence is waiting for capacity - buy
+  minutes, raise the spending limit, or make the repository public
+  (the standard runners are free then), then re-run ci and e2e on
+  the tip; everything else about the tip is verified locally.
+
 ## Next in this branch
 
-P6 (the quality audit and hardening pass), then the acceptance tests
-and the final report - each with its evidence recorded here.
+Nothing. Phase 3's work is complete on this branch; what remains is
+the owner's: restore Actions capacity, re-run the ci and e2e
+workflows on the tip to collect the final three-OS evidence, run the
+release dry run (an ephemeral `v*-dryrun.N` tag), then merge.
 

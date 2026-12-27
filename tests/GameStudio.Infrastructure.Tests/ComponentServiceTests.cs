@@ -5,6 +5,7 @@ using GameStudio.Components.Acquisition;
 using GameStudio.Components.Catalog;
 using GameStudio.Components.Manifest;
 using GameStudio.Components.Model;
+using GameStudio.Components.Store;
 using GameStudio.Components.Tests.Fakes;
 using GameStudio.Infrastructure.Components;
 using GameStudio.Platform.Policy;
@@ -414,6 +415,128 @@ public class ComponentServiceTests : IDisposable
                 || !Directory.EnumerateFileSystemEntries(componentsRoot).Any(),
             "a plan must not install anything");
         Assert.Equal(0, server.RequestsServed);
+    }
+
+    [Fact]
+    public async Task Reconcile_never_installs_an_older_version_than_the_machine_already_holds()
+    {
+        // Anti-rollback: the index records 17.12.0 (its directory is
+        // gone, so it is not usable and reconciliation must act), but
+        // the catalog only offers 17.5.0. The older version is refused
+        // with a plain explanation - never installed over a newer one.
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var componentsRoot = Path.Combine(_root, "rollback-components");
+        var store = new ManagedComponentStore(componentsRoot);
+        store.Register(new StoredComponent(
+            ComponentId.Parse("postgresql"),
+            ComponentVersion.Parse("17.12.0"),
+            ComponentSource.Acquired,
+            "postgres-bin",
+            DateTimeOffset.UtcNow));
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.5.0",
+              "artefacts": [{
+                "runtimeId": "{{RuntimeInformation.RuntimeIdentifier}}",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            componentsRoot,
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
+
+        var status = Assert.Single(statuses);
+        Assert.False(status.IsUsable);
+        Assert.Contains("never rolls back", status.Message, StringComparison.Ordinal);
+        Assert.Equal(0, server.RequestsServed);
+    }
+
+    [Fact]
+    public async Task Reconcile_installs_a_newer_version_than_the_machine_already_holds()
+    {
+        // The same flow one release later - the store holds 17.5.0,
+        // the catalog offers 17.12.0 - proceeds normally.
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var componentsRoot = Path.Combine(_root, "forward-components");
+        var store = new ManagedComponentStore(componentsRoot);
+        store.Register(new StoredComponent(
+            ComponentId.Parse("postgresql"),
+            ComponentVersion.Parse("17.5.0"),
+            ComponentSource.Acquired,
+            "postgres-bin",
+            DateTimeOffset.UtcNow));
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.12.0",
+              "artefacts": [{
+                "runtimeId": "{{RuntimeInformation.RuntimeIdentifier}}",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            componentsRoot,
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
+
+        var status = Assert.Single(statuses);
+        Assert.True(status.IsUsable, status.Message);
     }
 
     [Fact]

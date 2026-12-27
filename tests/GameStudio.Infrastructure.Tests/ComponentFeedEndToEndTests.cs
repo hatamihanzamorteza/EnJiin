@@ -278,18 +278,50 @@ public class ComponentFeedEndToEndTests : IDisposable
     public void ResolveUrl_prefers_policy_then_environment_then_the_default()
     {
         Assert.Equal(
-            "http://mirror.internal/catalog.json",
+            "https://mirror.internal/catalog.json",
             CatalogFeed.ResolveUrl(
-                new MachinePolicy(null, null, null, null, null, null, null, null, null, null, null, ComponentCatalogUrl: "http://mirror.internal/catalog.json"),
-                _ => "http://env/catalog.json"));
+                new MachinePolicy(null, null, null, null, null, null, null, null, null, null, null, ComponentCatalogUrl: "https://mirror.internal/catalog.json"),
+                _ => "https://env/catalog.json"));
 
         Assert.Equal(
-            "http://env/catalog.json",
-            CatalogFeed.ResolveUrl(MachinePolicy.None, _ => "http://env/catalog.json"));
+            "https://env/catalog.json",
+            CatalogFeed.ResolveUrl(MachinePolicy.None, _ => "https://env/catalog.json"));
 
         Assert.Equal(
             CatalogFeed.DefaultCatalogUrl,
             CatalogFeed.ResolveUrl(MachinePolicy.None, _ => null));
+    }
+
+    [Fact]
+    public void ResolveUrl_accepts_https_and_the_loopback_test_feed_only()
+    {
+        // The feed a machine reads must come over TLS, except for the
+        // loopback interface, which serves the local test feed.
+        Assert.Equal(
+            "http://127.0.0.1:8099/component-catalog.json",
+            CatalogFeed.ResolveUrl(MachinePolicy.None, _ => "http://127.0.0.1:8099/component-catalog.json"));
+        Assert.Equal(
+            "http://localhost:8099/component-catalog.json",
+            CatalogFeed.ResolveUrl(MachinePolicy.None, _ => "http://localhost:8099/component-catalog.json"));
+    }
+
+    [Fact]
+    public void ResolveUrl_refuses_plain_http_to_a_remote_host()
+    {
+        Assert.Null(CatalogFeed.ResolveUrl(MachinePolicy.None, _ => "http://mirror.internal/catalog.json"));
+    }
+
+    [Fact]
+    public void ResolveUrl_refuses_file_and_ftp_schemes()
+    {
+        Assert.Null(CatalogFeed.ResolveUrl(MachinePolicy.None, _ => "file:///srv/catalog.json"));
+        Assert.Null(CatalogFeed.ResolveUrl(MachinePolicy.None, _ => "ftp://mirror.internal/catalog.json"));
+    }
+
+    [Fact]
+    public void ResolveUrl_refuses_an_unparseable_url()
+    {
+        Assert.Null(CatalogFeed.ResolveUrl(MachinePolicy.None, _ => "not a url at all"));
     }
 
     /// <inheritdoc />

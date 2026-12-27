@@ -19,6 +19,7 @@ jobs:
   analyze:
     name: analyze (csharp)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     # Code scanning needs GitHub Advanced Security on private repositories,
     # and this repository is private for now. The analysis step fails at

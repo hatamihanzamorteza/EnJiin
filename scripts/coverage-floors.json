@@ -1,0 +1,10 @@
+{
+  "GameStudio.Application": 0.8245,
+  "GameStudio.Components": 0.5912,
+  "GameStudio.Contracts": 0.0,
+  "GameStudio.Domain": 0.998,
+  "GameStudio.Infrastructure": 0.754,
+  "GameStudio.Persistence": 0.48229999999999995,
+  "GameStudio.Platform": 0.0722,
+  "GameStudio.SharedKernel": 0.9327
+}

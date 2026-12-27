@@ -30,11 +30,16 @@ public static class CatalogFeed
 
     /// <summary>
     /// Resolves the catalog URL: the machine policy outranks the
-    /// environment variable, which outranks the default.
+    /// environment variable; both fall back to the default. A
+    /// configured URL must be HTTPS (or plain HTTP on the loopback
+    /// interface, which the end-to-end proofs use); anything else -
+    /// plain HTTP to a remote host, file, ftp - is refused: a URL the
+    /// owner did not secure is treated as no feed, never silently
+    /// replaced by the default.
     /// </summary>
     /// <param name="policy">The loaded machine policy.</param>
     /// <param name="environment">Reads environment variables; defaults to the process environment.</param>
-    /// <returns>The catalog URL, or null when none is configured.</returns>
+    /// <returns>The catalog URL, or null when none is configured acceptably.</returns>
     public static string? ResolveUrl(MachinePolicy? policy = null, Func<string, string?>? environment = null)
     {
         environment ??= Environment.GetEnvironmentVariable;
@@ -47,10 +52,28 @@ public static class CatalogFeed
 
         if (string.IsNullOrWhiteSpace(url))
         {
-            url = DefaultCatalogUrl;
+            return DefaultCatalogUrl;
         }
 
-        return Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.ToString() : null;
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri) && IsAllowedSource(uri)
+            ? uri.ToString()
+            : null;
+    }
+
+    /// <summary>
+    /// A catalog source must be HTTPS, or HTTP bound to this machine's
+    /// loopback interface (the local test feed). Plain HTTP to a
+    /// remote host would let anything on the network path substitute
+    /// the feed; the signature still protects integrity, but the size
+    /// and progress metadata and the availability of the feed are not
+    /// worth the exposure.
+    /// </summary>
+    /// <param name="uri">The configured catalog URI.</param>
+    /// <returns>True when the source scheme and host are acceptable.</returns>
+    private static bool IsAllowedSource(Uri uri)
+    {
+        return uri.Scheme == Uri.UriSchemeHttps
+            || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback);
     }
 
     /// <summary>

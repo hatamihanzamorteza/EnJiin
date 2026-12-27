@@ -32,6 +32,7 @@ jobs:
   prepare:
     name: compute the nightly version
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     outputs:
       version: ${{ steps.vars.outputs.version }}
       dry-run: ${{ steps.vars.outputs.dry-run }}
@@ -74,6 +75,7 @@ jobs:
   test-gate:
     name: test gate (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -105,6 +107,7 @@ jobs:
   pack-windows:
     name: pack windows (nightly)
     runs-on: windows-latest
+    timeout-minutes: 45
     needs: [prepare, test-gate]
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -174,6 +177,7 @@ jobs:
   pack-linux:
     name: pack linux (nightly)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     needs: [prepare, test-gate]
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -233,6 +237,7 @@ jobs:
   pack-macos:
     name: pack macos (nightly)
     runs-on: macos-latest
+    timeout-minutes: 45
     needs: [prepare, test-gate]
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -276,6 +281,7 @@ jobs:
   publish:
     name: publish the nightly (keep the newest 7)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     needs: [prepare, pack-windows, pack-linux, pack-macos]
     permissions:
       contents: write
