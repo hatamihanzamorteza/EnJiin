@@ -380,13 +380,14 @@ public sealed class SettingsViewModelTests : IDisposable
     [Fact]
     public async Task About_OpensTheShippedLicenceFolder()
     {
+        var licence = Path.Combine(_root, "LICENSE.txt");
         var (page, harness) = NewPage(about: new AboutInfo(
-            "0.2.1", "abc1234", "Test licence.", "/app/LICENSE.txt", null, null));
+            "0.2.1", "abc1234", "Test licence.", licence, null, null));
         await page.LoadAsync(CancellationToken.None);
 
         page.About.OpenLicenceCommand.Execute(null);
 
-        Assert.Equal("/app", harness.OpenedDirectory);
+        Assert.Equal(Path.GetDirectoryName(licence), harness.OpenedDirectory);
     }
 
     [Fact]
