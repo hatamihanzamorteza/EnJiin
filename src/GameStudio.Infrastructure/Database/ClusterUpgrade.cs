@@ -369,6 +369,10 @@ public sealed class ClusterUpgradeFlow
 
     private async Task StartClusterAsync(string binDirectory, string dataDirectory, int port, CancellationToken cancellationToken)
     {
+        // Debian-family builds default their socket directory to a
+        // root-only location; keep it inside the cluster's own directory.
+        PostgresCluster.EnsureWritableSocketDirectory(dataDirectory);
+
         var start = await _processRunner.RunAsync(
             Exe(binDirectory, "pg_ctl"),
             ["-D", dataDirectory, "-o", $"-p {port}", "-o", "-c listen_addresses=127.0.0.1", "-w", "start"],

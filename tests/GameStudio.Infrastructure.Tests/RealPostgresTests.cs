@@ -246,6 +246,24 @@ public sealed class RealManagedProvisionerTests(ITestOutputHelper output) : IDis
         }
     }
 
+    private sealed class RealUpgradeBinariesFactAttribute : FactAttribute
+    {
+        public RealUpgradeBinariesFactAttribute()
+        {
+            // The real major upgrade runs where two majors exist: the
+            // apt packages on Linux. The Windows and macOS jobs bring
+            // one EDB archive each, so there the test reports as
+            // skipped - an honest skip, not a silent pass.
+            var source = Environment.GetEnvironmentVariable("ENJIIN_TEST_POSTGRES_UPGRADE_SOURCE_BIN");
+            var target = Environment.GetEnvironmentVariable("ENJIIN_TEST_POSTGRES_UPGRADE_TARGET_BIN");
+            if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(target))
+            {
+                Skip = "Two real PostgreSQL majors are required: set ENJIIN_TEST_POSTGRES_UPGRADE_SOURCE_BIN and " +
+                    "ENJIIN_TEST_POSTGRES_UPGRADE_TARGET_BIN (the real-postgres workflow sets them on Linux).";
+            }
+        }
+    }
+
     private ManagedPostgresProvisioner NewProvisioner(VersionRange? range = null)
     {
         var bin = BinDirectory!;
@@ -312,16 +330,9 @@ public sealed class RealManagedProvisionerTests(ITestOutputHelper output) : IDis
         }
     }
 
-    [RealBinariesFact]
+    [RealUpgradeBinariesFact]
     public async Task The_upgrade_flow_moves_real_data_to_the_newer_major()
     {
-        if (string.IsNullOrWhiteSpace(UpgradeSourceBin) || string.IsNullOrWhiteSpace(UpgradeTargetBin))
-        {
-            throw new InvalidOperationException(
-                "This test needs ENJIIN_TEST_POSTGRES_UPGRADE_SOURCE_BIN and ENJIIN_TEST_POSTGRES_UPGRADE_TARGET_BIN " +
-                "pointing at two real PostgreSQL majors; the real-postgres workflow sets them.");
-        }
-
         // 1. Create a cluster with the source major's binaries and write
         // a row through it.
         var sourceProvisioner = new ManagedPostgresProvisioner(

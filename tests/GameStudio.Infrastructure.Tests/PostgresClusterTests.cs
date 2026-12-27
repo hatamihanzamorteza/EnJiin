@@ -1,0 +1,108 @@
+using GameStudio.Infrastructure.Database;
+using Xunit;
+
+namespace GameStudio.Infrastructure.Tests;
+
+/// <summary>
+/// The cluster data-directory helper's rules. The socket-directory
+/// line exists because Debian-family PostgreSQL builds (the apt
+/// packages, the CI runners) default their Unix socket to a root-only
+/// directory, and the server never starts: the first run of the
+/// real-postgres proofs on ubuntu failed exactly there.
+/// </summary>
+public sealed class PostgresClusterTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "enjiin-cluster-tests", Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public void The_data_directory_lives_below_the_state_root()
+    {
+        var expected = Path.Combine(_root, "database", "cluster");
+        Assert.Equal(expected, PostgresCluster.GetDataDirectory(_root));
+    }
+
+    [Theory]
+    [InlineData("17", 17)]
+    [InlineData("16", 16)]
+    public void The_major_is_read_from_the_version_file(string written, int expected)
+    {
+        Directory.CreateDirectory(PostgresCluster.GetDataDirectory(_root));
+        File.WriteAllText(
+            Path.Combine(PostgresCluster.GetDataDirectory(_root), PostgresCluster.VersionFileName),
+            written);
+
+        Assert.Equal(expected, PostgresCluster.TryReadMajor(PostgresCluster.GetDataDirectory(_root)));
+    }
+
+    [Fact]
+    public void A_missing_cluster_reports_no_major()
+    {
+        Assert.Null(PostgresCluster.TryReadMajor(PostgresCluster.GetDataDirectory(_root)));
+    }
+
+    [Fact]
+    public void The_socket_directory_is_pinned_into_the_cluster_configuration()
+    {
+        var dataDirectory = PostgresCluster.GetDataDirectory(_root);
+        Directory.CreateDirectory(dataDirectory);
+        var configuration = Path.Combine(dataDirectory, "postgresql.conf");
+        File.WriteAllText(configuration, "# the cluster\n");
+
+        PostgresCluster.EnsureWritableSocketDirectory(dataDirectory);
+
+        var text = File.ReadAllText(configuration);
+        if (OperatingSystem.IsWindows())
+        {
+            // No Unix sockets on Windows, so no line: a setting the
+            // platform does not register would stop the server.
+            Assert.DoesNotContain("unix_socket_directories", text, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains(
+                $"unix_socket_directories = '{dataDirectory}'",
+                text,
+                StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void The_socket_directory_is_written_once_not_per_start()
+    {
+        var dataDirectory = PostgresCluster.GetDataDirectory(_root);
+        Directory.CreateDirectory(dataDirectory);
+        var configuration = Path.Combine(dataDirectory, "postgresql.conf");
+        File.WriteAllText(configuration, "# the cluster\n");
+
+        PostgresCluster.EnsureWritableSocketDirectory(dataDirectory);
+        PostgresCluster.EnsureWritableSocketDirectory(dataDirectory);
+
+        var count = File.ReadAllText(configuration)
+            .Split("unix_socket_directories", StringSplitOptions.RemoveEmptyEntries).Length - 1;
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public void A_cluster_without_a_configuration_is_left_alone()
+    {
+        var dataDirectory = PostgresCluster.GetDataDirectory(_root);
+        Directory.CreateDirectory(dataDirectory);
+
+        PostgresCluster.EnsureWritableSocketDirectory(dataDirectory);
+
+        Assert.False(File.Exists(Path.Combine(dataDirectory, "postgresql.conf")));
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Temp leftovers are acceptable in a test run.
+        }
+    }
+}

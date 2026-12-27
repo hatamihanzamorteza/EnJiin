@@ -29,6 +29,49 @@ public static class PostgresCluster
     }
 
     /// <summary>
+    /// Keeps the cluster's Unix-domain socket where this user can create
+    /// it. Several distributions - the Debian family, which the apt
+    /// packages and the CI runners use - compile PostgreSQL with
+    /// <c>/var/run/postgresql</c> as the default socket directory, a
+    /// location the server cannot write without root, so it never
+    /// starts. The socket goes into the data directory itself:
+    /// cluster-owned, already writable, one cluster per directory.
+    /// Windows has no Unix sockets and gets no line (the setting is
+    /// simply unused there, but a line the platform does not know
+    /// would stop the server).
+    /// </summary>
+    /// <param name="dataDirectory">A cluster data directory this product created.</param>
+    public static void EnsureWritableSocketDirectory(string dataDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        const string setting = "unix_socket_directories";
+        var configurationPath = Path.Combine(dataDirectory, "postgresql.conf");
+        if (!File.Exists(configurationPath))
+        {
+            return;
+        }
+
+        var configuration = File.ReadAllText(configurationPath);
+        if (configuration.Contains(setting, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // In postgresql.conf a single-quoted value escapes the
+        // backslash and the quote with a backslash.
+        var escaped = dataDirectory.Replace("\\", "\\\\").Replace("'", "\\'");
+        File.AppendAllText(
+            configurationPath,
+            "\n# Added by EnJiin: keep the Unix socket inside this cluster's own directory.\n"
+                + $"{setting} = '{escaped}'\n");
+    }
+
+    /// <summary>
     /// Reads the major version the cluster's data directory was created
     /// with, from <c>PG_VERSION</c>.
     /// </summary>
@@ -37,7 +80,6 @@ public static class PostgresCluster
     public static int? TryReadMajor(string dataDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
-
         try
         {
             var path = Path.Combine(dataDirectory, VersionFileName);

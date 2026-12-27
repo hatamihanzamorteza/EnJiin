@@ -144,6 +144,10 @@ public sealed class ManagedPostgresProvisioner : IDatabaseProvisioner
 
         var port = GetFreePort();
 
+        // Debian-family builds default their socket directory to a
+        // root-only location; keep it inside the cluster's own directory.
+        PostgresCluster.EnsureWritableSocketDirectory(DataDirectory);
+
         var start = await _processRunner.RunAsync(
             pgCtl,
             ["-D", DataDirectory, "-o", $"-p {port}", "-o", "-c listen_addresses=127.0.0.1", "-w", "start"],
