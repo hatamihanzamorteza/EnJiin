@@ -130,10 +130,11 @@ public sealed class ClusterUpgradeFlow
             $"2. Copy the entire data directory to '{backupDirectory}' - the rollback copy; nothing else changes the data until it exists.",
             $"3. Initialize an empty cluster at '{newDataDirectory}' with the {targetVersion} binaries (initdb).",
             "4. Start the old cluster and the new cluster on separate loopback ports.",
-            $"5. Dump every database from the {sourceMajor} cluster (pg_dumpall) and restore it into the {targetVersion} cluster (psql).",
-            "6. Verify: the user-table counts of the old and the new cluster must match.",
-            "7. Stop both clusters; swap the directories so 'cluster' is the new data; the old data and the backup stay on disk.",
-            "8. Delete the old data and the backup only after days of successful use.",
+            $"5. Dump every database from the {sourceMajor} cluster (pg_dumpall) and restore it into the {targetVersion} cluster (psql); the dump carries the roles, so the restore runs with the old admin password.",
+            "6. Set the new cluster's admin password to a fresh one (the dump restored the old one).",
+            "7. Verify: the user-table counts of the old and the new cluster must match.",
+            "8. Stop both clusters; swap the directories so 'cluster' is the new data; the old data and the backup stay on disk.",
+            "9. Delete the old data and the backup only after days of successful use.",
         };
 
         var commands = new List<string>
@@ -145,6 +146,7 @@ public sealed class ClusterUpgradeFlow
             $"{Exe(targetBinDirectory, "pg_ctl")} -D {Quote(newDataDirectory)} -o \"-p <free port> -c listen_addresses=127.0.0.1\" -w start",
             $"{Exe(sourceBinDirectory, "pg_dumpall")} -h 127.0.0.1 -p <old port> --file <dump file>",
             $"{Exe(targetBinDirectory, "psql")} -h 127.0.0.1 -p <new port> -f <dump file>",
+            $"{Exe(targetBinDirectory, "psql")} -h 127.0.0.1 -p <new port> -c \"ALTER ROLE enjiin_admin WITH PASSWORD <freshly generated>\"",
             $"{Exe(targetBinDirectory, "psql")} -h 127.0.0.1 -p <new port> -c \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')\"",
         };
 
@@ -196,16 +198,26 @@ public sealed class ClusterUpgradeFlow
 
             CopyTree(plan.DataDirectory, plan.BackupDirectory);
 
-            // 3. Initialize the new cluster with the target binaries.
+            // 3. Initialize the new cluster with the target binaries. The
+            // old cluster keeps its own admin password (the provisioner
+            // generated it and left it in the secret store); the new
+            // cluster starts with that same password because the dump
+            // script carries the old roles' verifiers and its \connect
+            // lines re-authenticate - a fresh password is set on the
+            // new cluster after the restore, and saved to the store
+            // only after the upgrade is verified and the swap happened.
+            var oldAdminPassword = await _secretStore.LoadAsync(ManagedPostgresProvisioner.AdminPasswordKey)
+                ?? throw new ProvisioningException(
+                    "The current cluster's admin password is missing from the secret store; the upgrade was not started.");
             var passwordFile = Path.Combine(Path.GetTempPath(), $"enjiin-upgrade-initdb-{Guid.NewGuid():N}.txt");
             var adminPassword = NewPassword();
-            await File.WriteAllTextAsync(passwordFile, adminPassword, cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(passwordFile, oldAdminPassword, cancellationToken).ConfigureAwait(false);
             try
             {
                 var init = await _processRunner.RunAsync(
                     Exe(plan.TargetBinDirectory, "initdb"),
                     ["-D", plan.NewDataDirectory, "-U", "enjiin_admin",
-                     "--auth-local=scram-sha-256", "--auth-host=scram-sha-256", "--pw-file", passwordFile],
+                     "--auth-local=scram-sha-256", "--auth-host=scram-sha-256", "--pwfile", passwordFile],
                     TimeSpan.FromMinutes(10),
                     cancellationToken).ConfigureAwait(false);
                 if (!init.Succeeded)
@@ -232,7 +244,7 @@ public sealed class ClusterUpgradeFlow
                     ["-h", "127.0.0.1", "-p", Port(oldPort), "-U", "enjiin_admin", "--file", dumpFile],
                     TimeSpan.FromMinutes(30),
                     cancellationToken,
-                    new Dictionary<string, string> { ["PGPASSWORD"] = adminPassword }).ConfigureAwait(false);
+                    new Dictionary<string, string> { ["PGPASSWORD"] = oldAdminPassword }).ConfigureAwait(false);
                 if (!dump.Succeeded)
                 {
                     throw new ProvisioningException(
@@ -245,7 +257,7 @@ public sealed class ClusterUpgradeFlow
                     ["-h", "127.0.0.1", "-p", Port(newPort), "-U", "enjiin_admin", "-d", "postgres", "-f", dumpFile],
                     TimeSpan.FromMinutes(30),
                     cancellationToken,
-                    new Dictionary<string, string> { ["PGPASSWORD"] = adminPassword }).ConfigureAwait(false);
+                    new Dictionary<string, string> { ["PGPASSWORD"] = oldAdminPassword }).ConfigureAwait(false);
                 if (!restore.Succeeded)
                 {
                     throw new ProvisioningException(
@@ -253,9 +265,28 @@ public sealed class ClusterUpgradeFlow
                         log: restore.StandardOutput + Environment.NewLine + restore.StandardError);
                 }
 
+                // 6. The dump restored the old cluster's roles, including
+                // the admin password's verifier: the new cluster's admin
+                // now answers to the old password. Give it the fresh one
+                // before the verification and the swap (the alphanumeric
+                // password keeps the SQL literal quoting trivial).
+                var resetPassword = await _processRunner.RunAsync(
+                    Exe(plan.TargetBinDirectory, "psql"),
+                    ["-h", "127.0.0.1", "-p", Port(newPort), "-U", "enjiin_admin", "-d", "postgres",
+                     "-c", $"ALTER ROLE enjiin_admin WITH PASSWORD '{adminPassword}';"],
+                    TimeSpan.FromSeconds(30),
+                    cancellationToken,
+                    new Dictionary<string, string> { ["PGPASSWORD"] = oldAdminPassword }).ConfigureAwait(false);
+                if (!resetPassword.Succeeded)
+                {
+                    throw new ProvisioningException(
+                        "Setting the new admin password failed; the current data was not changed.",
+                        log: resetPassword.StandardOutput + Environment.NewLine + resetPassword.StandardError);
+                }
+
                 // 6. Verify: the new cluster must hold at least as many user
                 // tables as the old one.
-                var oldCount = await CountUserTablesAsync(plan.SourceBinDirectory, oldPort, adminPassword, cancellationToken).ConfigureAwait(false);
+                var oldCount = await CountUserTablesAsync(plan.SourceBinDirectory, oldPort, oldAdminPassword, cancellationToken).ConfigureAwait(false);
                 var newCount = await CountUserTablesAsync(plan.TargetBinDirectory, newPort, adminPassword, cancellationToken).ConfigureAwait(false);
                 if (newCount < oldCount || newCount < 0)
                 {
@@ -340,7 +371,7 @@ public sealed class ClusterUpgradeFlow
     {
         var start = await _processRunner.RunAsync(
             Exe(binDirectory, "pg_ctl"),
-            ["-D", dataDirectory, "-o", $"-p {port}", "-o", "listen_addresses=127.0.0.1", "-w", "start"],
+            ["-D", dataDirectory, "-o", $"-p {port}", "-o", "-c listen_addresses=127.0.0.1", "-w", "start"],
             TimeSpan.FromSeconds(60),
             cancellationToken).ConfigureAwait(false);
         if (!start.Succeeded)

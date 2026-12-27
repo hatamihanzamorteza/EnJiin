@@ -109,14 +109,17 @@ public class ManagedPostgresProvisionerTests : IDisposable
         Assert.Contains("--auth-local=scram-sha-256", initdbArgs);
         Assert.Contains("--auth-host=scram-sha-256", initdbArgs);
         Assert.Contains("-U", initdbArgs);
-        var pwFileIndex = initdbArgs.ToList().IndexOf("--pw-file");
-        Assert.True(pwFileIndex >= 0, "initdb must receive --pw-file");
+        var pwFileIndex = initdbArgs.ToList().IndexOf("--pwfile");
+        Assert.True(pwFileIndex >= 0, "initdb must receive --pwfile (the real initdb rejects --pw-file; verified against PostgreSQL 17.12)");
         var pwFile = initdbArgs[pwFileIndex + 1];
         Assert.False(File.Exists(pwFile), "the initdb password file must be deleted after use");
 
-        // pg_ctl: loopback listen and a random port.
+        // pg_ctl: loopback listen and a random port. The listen address
+        // goes to postgres as a configuration override through pg_ctl's
+        // -o, so it carries the -c form (the real postgres rejects a
+        // bare "name=value"; verified against PostgreSQL 17.12).
         var startArgs = Assert.Single(pgCtlArguments);
-        Assert.Contains("listen_addresses=127.0.0.1", startArgs);
+        Assert.Contains("-c listen_addresses=127.0.0.1", startArgs);
         Assert.Contains($"-p {provisioned.Port}", startArgs);
         Assert.Contains("-w", startArgs);
 

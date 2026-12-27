@@ -62,6 +62,12 @@ public sealed class ClusterUpgradeFlowTests : IDisposable
         Directory.CreateDirectory(dataDirectory);
         File.WriteAllText(Path.Combine(dataDirectory, PostgresCluster.VersionFileName), major.ToString());
         File.WriteAllText(Path.Combine(dataDirectory, "postgresql.conf"), "# the cluster\n");
+
+        // A cluster this data directory represents was provisioned by
+        // the provisioner, which always stores its admin password -
+        // the upgrade reads the old cluster with exactly that password.
+        _secrets.SaveAsync(ManagedPostgresProvisioner.AdminPasswordKey, "the-old-admin-password")
+            .GetAwaiter().GetResult();
         return dataDirectory;
     }
 
@@ -138,6 +144,25 @@ public sealed class ClusterUpgradeFlowTests : IDisposable
             () => NewFlow().PlanAsync(_root, targetBin, sourceBin, new FixedClock(), CancellationToken.None));
 
         Assert.Contains("binaries the data was created with", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_missing_admin_password_refuses_to_start_the_upgrade()
+    {
+        CreateCluster(17);
+        var sourceBin = CreateBinaries("17.12.0");
+        var targetBin = CreateBinaries("18.7.0");
+
+        // A secret store without the cluster's admin password (a store
+        // the provisioner never wrote to) means the old cluster cannot
+        // be read: the upgrade must refuse before anything changes.
+        var flow = new ClusterUpgradeFlow(_runner, new InMemorySecretStore());
+        var plan = await flow.PlanAsync(_root, targetBin, sourceBin, new FixedClock(), CancellationToken.None);
+
+        var exception = await Assert.ThrowsAsync<GameStudio.Application.ProvisioningException>(
+            () => flow.ExecuteAsync(plan, CancellationToken.None));
+
+        Assert.Contains("admin password is missing", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]

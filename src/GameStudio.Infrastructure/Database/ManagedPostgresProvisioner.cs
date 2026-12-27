@@ -146,7 +146,7 @@ public sealed class ManagedPostgresProvisioner : IDatabaseProvisioner
 
         var start = await _processRunner.RunAsync(
             pgCtl,
-            ["-D", DataDirectory, "-o", $"-p {port}", "-o", "listen_addresses=127.0.0.1", "-w", "start"],
+            ["-D", DataDirectory, "-o", $"-p {port}", "-o", "-c listen_addresses=127.0.0.1", "-w", "start"],
             TimeSpan.FromSeconds(60),
             cancellationToken);
 
@@ -274,7 +274,7 @@ public sealed class ManagedPostgresProvisioner : IDatabaseProvisioner
                     "-U", AdminUser,
                     "--auth-local=scram-sha-256",
                     "--auth-host=scram-sha-256",
-                    "--pw-file", passwordFile,
+                    "--pwfile", passwordFile,
                 ],
                 TimeSpan.FromSeconds(120),
                 cancellationToken);

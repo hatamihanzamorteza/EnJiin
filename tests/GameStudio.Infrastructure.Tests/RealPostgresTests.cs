@@ -351,7 +351,19 @@ public sealed class RealManagedProvisionerTests(ITestOutputHelper output) : IDis
         Assert.True(plan.TargetMajor > plan.SourceMajor, "the workflow must name a newer target major");
 
         var upgradeStopwatch = Stopwatch.StartNew();
-        var (backup, oldData) = await flow.ExecuteAsync(plan, CancellationToken.None);
+        (string Backup, string OldData) upgraded;
+        try
+        {
+            upgraded = await flow.ExecuteAsync(plan, CancellationToken.None);
+        }
+        catch (GameStudio.Application.ProvisioningException ex)
+        {
+            // The flow captures the failing step's process output; a
+            // red run should show it, not swallow it.
+            output.WriteLine(ex.Log ?? "(no process output captured)");
+            throw;
+        }
+        var (backup, oldData) = upgraded;
         upgradeStopwatch.Stop();
         output.WriteLine($"real upgrade finished in {upgradeStopwatch.ElapsedMilliseconds} ms; backup at {backup}");
 

@@ -121,7 +121,9 @@ public sealed class SafeDatabaseMigrator
                 var pending = known.Where(id => !applied.Contains(id)).ToList();
                 if (pending.Count == 0)
                 {
-                    return new MigrationResult(MigrationOutcome.AlreadyUpToDate, applied, null, null);
+                    // This run applied nothing: the list names what the
+                    // run changed, not the database's whole history.
+                    return new MigrationResult(MigrationOutcome.AlreadyUpToDate, [], null, null);
                 }
 
                 string? backupPath = await CreateBackupAsync(cancellationToken).ConfigureAwait(false);
@@ -202,13 +204,17 @@ public sealed class SafeDatabaseMigrator
                 _options.BackupDirectory,
                 $"pre-migration-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.sql");
 
-            // The connection string is passed as a single argument, never
-            // through a shell, so no injection path exists.
+            // pg_dump links against libpq, whose connection strings use
+            // space-separated keyword=value pairs ("host=... user=..."),
+            // not the semicolon-separated ADO format the application
+            // uses - the two were verified against the real pg_dump of
+            // PostgreSQL 17.12: the ADO form is rejected with
+            // "invalid connection option".
             var connection = _context.Database.GetConnectionString()
                 ?? throw new InvalidOperationException("No connection string.");
             var result = await _processRunner.RunAsync(
                 _options.PgDumpPath!,
-                [$"--dbname={connection}", "--file", backupPath],
+                [$"--dbname={ToLibpqConnInfo(connection)}", "--file", backupPath],
                 TimeSpan.FromMinutes(10),
                 cancellationToken).ConfigureAwait(false);
 
@@ -229,6 +235,37 @@ public sealed class SafeDatabaseMigrator
             _logger?.LogWarning(ex, "Backup could not be written; continuing without backup.");
             return null;
         }
+    }
+
+    /// <summary>
+    /// Translates the application's connection string into the
+    /// space-separated keyword=value form libpq accepts, with every
+    /// value single-quoted and escaped so passwords containing spaces,
+    /// quotes or backslashes survive intact.
+    /// </summary>
+    /// <param name="connectionString">The ADO-style connection string.</param>
+    /// <returns>A libpq connection string, for example
+    /// <c>host='127.0.0.1' port='5544' user='postgres' dbname='app'</c>.</returns>
+    internal static string ToLibpqConnInfo(string connectionString)
+    {
+        var builder = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
+
+        static string Quote(string? value) =>
+            "'" + (value ?? string.Empty).Replace("\\", "\\\\").Replace("'", "\\'") + "'";
+
+        var parts = new List<string>
+        {
+            $"host={Quote(builder.Host)}",
+            $"port={Quote(builder.Port.ToString())}",
+            $"user={Quote(builder.Username)}",
+            $"dbname={Quote(builder.Database)}",
+        };
+        if (!string.IsNullOrEmpty(builder.Password))
+        {
+            parts.Add($"password={Quote(builder.Password)}");
+        }
+
+        return string.Join(" ", parts);
     }
 
     private sealed class AdvisoryLockReleaser(SafeDatabaseMigrator owner) : IAsyncDisposable
