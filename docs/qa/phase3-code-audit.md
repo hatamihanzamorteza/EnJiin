@@ -77,10 +77,11 @@ fixed in this phase or is listed with its reason for acceptance.
 - Workflow actions are pinned to commit SHAs; permissions are
   least-privilege per job; the release publishes drafts first and
   verifies every asset from its final URLs before un-drafting.
-- Known limitation, restated: while the repository is private, GitHub
-  Actions minutes are a real cost - the three-OS e2e proof on every
-  push burns roughly an hour of quota (macOS bills 10x). The account
-  ran out mid-phase (see the progress log); the workflows stay as
-  they are until the final three-OS proof for this branch is
-  collected, and trimming the per-push burn is a follow-up for the
-  owner to decide on.
+- Known limitation, restated: on a private repository, GitHub Actions
+  minutes are a real cost - the three-OS e2e proof on every push
+  burns roughly an hour of quota (macOS bills 10x). The account ran
+  out mid-phase (see the progress log); the repository is public
+  now, the standard runners are free, and the final three-OS proof
+  has been collected. If the repository ever goes private again,
+  trimming the per-push burn (for example the macOS e2e on a
+  schedule) is the owner's decision to make first.

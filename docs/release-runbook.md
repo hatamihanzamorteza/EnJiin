@@ -29,7 +29,8 @@ channel.
 
 ## Releasing
 
-1. CI on `phase2/installable-app` is green for the commit you want.
+1. CI is green on the commit you want to release (the ci workflow's
+   `pull_request`/`push` run for that exact SHA).
 2. Update `CHANGELOG.md`, commit.
 3. Tag: `git tag v0.2.0 && git push origin v0.2.0`. The
    [release workflow](.github/workflows/release.yml) runs: test gate on

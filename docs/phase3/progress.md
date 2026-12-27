@@ -437,40 +437,68 @@ and the DatabaseChoicePersister tests.
   bumps of the Microsoft groups; patch and minor bumps keep flowing.
 - Verified locally: build with zero warnings, all suites green (648
   tests; the 6 real-server proofs skip without a server), the format
-  gate clean, and every changed YAML parses. CI evidence for this
-  commit is pending on the owner restoring Actions capacity (see the
-  CI status section above).
+  gate clean, and every changed YAML parses. The three-OS evidence
+  for the branch tip is in the CI status section below.
 
-## CI status (action needed from the owner)
+## CI status (resolved: capacity restored, evidence collected)
 
-The account's GitHub Actions minutes ran out between 2026-12-26 14:11
-and 2026-12-27 05:32 UTC: every workflow run since - including a
-re-run of c0bb8dc, which was green hours earlier - fails within
-seconds with no runner ever picking the job up (runner_id 0, zero
-steps), on every operating system. This is a repository-account
-limit, not a code failure. Consequences and the way out:
+The account's GitHub Actions minutes ran out between 2026-12-26
+14:11 and 2026-12-27 05:32 UTC: every workflow run in that window -
+including a re-run of c0bb8dc, which was green hours earlier - failed
+within seconds with no runner ever picking the job up (runner_id 0,
+zero steps), on every operating system. The repository is public
+now, so the standard runners are free and unlimited, and the branch
+has collected its evidence (c6bdfff, the tip with the phase's final
+code changes):
 
-- CI and e2e were green through c0bb8dc (run 51959309209 and the e2e
-  run 51959303322). The later pushes on this branch (2843be9, 7a855cc,
-  0889923) have **no CI evidence yet** - their runs never started.
-  Each of them is fully verified locally (build with warnings as
-  errors, the whole test suite, the format gate), but the three-OS
-  proof has to be re-collected once Actions can run again.
-- The owner can restore capacity by buying Actions minutes or
-  raising the spending limit, or by making the repository public
-  (public repositories get the standard runners free - that is
-  already the direction of the go-public checklist in the runbook).
-  Otherwise the minutes reset with the next billing cycle.
-- After capacity is back: push anything (or re-run the ci and e2e
-  workflows on 0889923) and the branch collects its green runs; the
-  e2e and ci workflows on this branch are the same ones that were
-  green on c0bb8dc.
-- Worth knowing for later: the e2e proof runs on three operating
-  systems on every push, and macOS jobs bill at a 10x multiplier on
-  a private repository - a single push burns roughly a full hour of
-  quota. P6 hardening should consider trimming the per-push burn
-  (for example the macOS e2e on a schedule instead of every push)
-  once the final three-OS proof for this branch is recorded.
+- **CI green on all three OSes + gates**: run
+  [52106196574](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106196574).
+- **Code scanning**: green, run
+  [52106196366](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106196366).
+- **The e2e proof** on the same tip: run
+  [52106190241](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106190241)
+  (all three operating systems).
+- **The real-server proofs on all three operating systems**: run
+  [52106190258](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106190258)
+  - the EF migrations, the guarded migrator's backup, the repository
+  round trips and a real PostgreSQL 17 container on ubuntu; the real
+  EDB 17.12 archive on Windows; the same archive under Rosetta 2 on
+  the arm64 macOS runner; and the real 16-to-17 upgrade with the
+  data intact, on Linux.
+- **The release dry run** on the ephemeral tag `v0.2.0-dryrun.4` at
+  c6bdfff: run
+  [52108113968](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52108113968)
+  - the test gates on all three OSes, every package, the signed
+  catalog, the draft release, the byte-for-byte verification from
+  the final URLs, the real-postgres proofs on all three OSes, the
+  e2e proof on Windows and Linux, and the draft and the ephemeral
+  tag deleted at the end, exactly as designed. One leg stayed
+  victim to the macOS pool: the dry run's own macOS e2e job never
+  got a runner (five attempts, each cancelled by the platform's
+  fifteen-minute queue rule with zero steps) - the identical e2e
+  workflow on the identical commit is green on macOS in run
+  [52106190241](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106190241),
+  which is the evidence that counts. (The earlier dry runs -
+  `v0.2.0-dryrun.1` through `.3` - are the runs that caught the
+  real-postgres workflow's broken pin and then the socket-directory
+  story below; their stale tags were removed.)
+- **Artifact storage**: the free account's 500 MB quota was full -
+  121 stale development artifacts, 3.4 GB at GitHub's 90-day default
+  retention. They were deleted (nothing in the repository pointed at
+  them), and every artifact upload now states its lifetime: package
+  hand-offs expire after three days, test results and coverage after
+  seven (60f7738).
+- **macOS runners are intermittently unavailable on the standard
+  pool** - a documented GitHub capacity issue (jobs queue for
+  exactly fifteen minutes and are then cancelled with zero steps;
+  see the actions/runner-images reports). The three-OS evidence
+  above was collected by retrying cancelled macOS legs when the
+  pool recovered; a cancelled macOS leg in any run means "no
+  runner", not a code failure - re-run the failed jobs.
+- Worth remembering if the repository ever goes private again: the
+  e2e proof runs on three operating systems on every push, and macOS
+  jobs bill at a 10x multiplier on a private repository - a single
+  push burns roughly a full hour of quota.
 
 ## Decisions this far (owner can override)
 
@@ -544,15 +572,95 @@ limit, not a code failure. Consequences and the way out:
   tests; the 6 real-server proofs skip without a server), the format
   gate clean, the coverage ratchet green, every changed YAML parses.
 
+## P7 - the rehearsal caught what no fake ever could
+
+Actions capacity returned with the repository public, and the first
+full rehearsal immediately earned its keep:
+
+- **The real-postgres workflow had never run once** (the first dry
+  run, `v0.2.0-dryrun.1`, caught it): it was born with a
+  one-character typo in its actions/setup-dotnet pin - a 41-character
+  string that is no commit at all - so every attempt to call it died
+  with 'Unable to resolve action' before a single step ran. Every
+  sentence that said the real-server proofs "run" in it was a
+  description of intent, not evidence. The pin is now the real v6.1.0
+  commit (ef4d8cc), and every other action pin in every workflow was
+  re-verified against its tag (one batch check had flagged codeql -
+  a false alarm, re-checked individually).
+- **The managed database could never have provisioned against real
+  binaries** (187b218, found by running the six real-server proofs
+  for the first time, against real PostgreSQL 16.14 and 17.12
+  binaries):
+  1. initdb has no `--pw-file` option; it is `--pwfile`. Every
+     managed provisioning since the provisioner was written would
+     have been rejected by the real initdb - the stub and the fake
+     process runners accepted anything.
+  2. postgres rejects a bare `listen_addresses=...` on its command
+     line; through pg_ctl's `-o` a setting must be `-c name=value`.
+     The real server answered 'invalid argument' and never started.
+  3. The pre-migration backup handed pg_dump the semicolon-separated
+     ADO connection string; libpq answers 'invalid connection
+     option' - so the backup never existed. The connection is now
+     translated to libpq's quoted keyword=value form, with escaping
+     for passwords carrying quotes and backslashes (unit-tested with
+     a hostile password).
+  4. The upgrade flow read the old cluster with a freshly generated
+     password instead of the one the provisioner stored, and the dump
+     script restores the roles' password verifiers before its
+     `\connect` lines re-authenticate: the new cluster now starts
+     with the old password so the script stays consistent, and the
+     fresh password is set and stored after the restore is verified.
+     A missing stored password refuses the upgrade before anything
+     changes.
+  5. An up-to-date migration reported the whole history as 'applied'
+     instead of nothing.
+  All six proofs now pass against the real binaries: migrations from
+  empty and as a repeat, the newer-schema refusal, the pg_dump
+  backup, the repository round trip, the full managed lifecycle, and
+  the real 16-to-17 upgrade with the data intact.
+- **The Unix socket took three rounds to place** (9dfc49e, bec1d2a,
+  af741ea, c6bdfff - the real-postgres proofs run on every push to
+  this branch now, a0d9b47, exactly so a finding costs ten minutes
+  and not a full dry run). The Debian-family PostgreSQL the ubuntu
+  runner installs compiles its default socket directory as
+  /var/run/postgresql - root-only, so the server never starts. The
+  first fix pinned the socket into the cluster's own data directory;
+  it failed twice more before being right: initdb's fresh
+  configuration carries the setting as a commented sample line, so
+  the pin's idempotency guard - a plain text search - always found
+  the comment and never wrote anything (the earlier "green" macOS
+  runs were this accident: unwritten pin, and the EDB build's own
+  default did the job); and the upgrade's directory swap left a pin
+  pointing at the renamed directory, which is as fatal as no pin.
+  The macOS runner then supplied the last fact: it caps a socket
+  path at 103 bytes, which a deep data directory overshoots. The
+  pin now names /tmp - upstream's own default, writable on every
+  Unix, short, and independent of any directory rename - and any
+  other active line is re-written on the next start.
+- **The Windows runner caught a local blind spot**: the About page's
+  opened-folder assertion assumed POSIX path separators and had
+  passed on the Linux development machine every time (7ff5b6e).
+- **The free account's artifact storage was full** - 121 stale
+  artifacts, 3.4 GB at the 90-day default retention - now purged,
+  with every upload stating its lifetime (60f7738).
+- **macOS runner capacity is flaky** on the standard pool (jobs
+  queue for exactly fifteen minutes and are then cancelled with zero
+  steps; a documented GitHub platform issue). Cancelled macOS legs
+  mean "no runner", and the evidence was collected by re-running
+  them when the pool recovered.
+
+The lesson the phase brief already knew: a workflow that has never
+run is unverified, and a fake proves nothing about the real world.
+Both held within one morning.
+
 ## The acceptance tests
 
 The phase brief's acceptance list, checked against reality:
 
 1. Install on a clean machine, first run, wizard provisions and the
    database starts - **proven** by the e2e "first run" scenario on
-   all three OSes (green through c0bb8dc; the branch tip is verified
-   locally and awaits one green CI pass once Actions capacity is
-   restored - see the CI status section).
+   all three OSes, green on the branch tip (run 52106190241; the run
+   URLs are in the CI status section).
 2. Update to a newer build, components kept - **proven** by the
    "keep-components" and "newer-component" e2e scenarios (scenario 8
    covers the standing-consent re-download).
@@ -560,19 +668,27 @@ The phase brief's acceptance list, checked against reality:
    scripts and the headless first-run tests; exit codes 0/1 and the
    one-line-per-outcome output contract.
 4. Data safety: no silent major switch, no delete-and-reinit, the
-   reversible upgrade flow - **proven** by the provisioner guard
-   tests, the upgrade-flow tests and the real 16-to-17 upgrade in the
-   real-postgres workflow.
+   reversible upgrade flow - **proven by the provisioner guard
+   tests, the upgrade-flow tests, and the real 16-to-17 upgrade**:
+   real PostgreSQL 16 and 17 binaries, a real cluster with real
+   data, a real dump and restore, the row intact afterwards - first
+   against the real binaries on the development machine, then in CI
+   through the real-postgres workflow on all three operating
+   systems (run 52106190258; the Linux leg runs the upgrade itself,
+   the Rosetta leg the same EDB archive an arm64 Mac would install).
 5. Consent: nothing downloads without the ticked box or standing
    consent - **proven** by the consent-policy and integration tests
    and the wizard tests.
 6. The release rehearsal: draft, verify, un-draft; the dry run walks
    the same path and deletes itself; the beta rehearsal is written in
-   the runbook - **the workflows are verified structurally (YAML and
-   embedded scripts parse; the flow is the same one that was green
-   through c0bb8dc plus the new draft-verify steps, which run only on
-   a tag push)**. The first real dry run after Actions capacity is
-   restored exercises them end to end.
+   the runbook - **proven end to end by the dry run on the ephemeral
+   tag `v0.2.0-dryrun.4`** (run 52108113968: the test gates, every
+   package, the signed catalog, the draft release, the byte-for-byte
+   verification from the final URLs, the real-postgres proofs and
+   the Windows and Linux e2e proofs, ending with the draft and the
+   tag deleted; the dry run's macOS e2e job never got a runner, and
+   the identical workflow on the identical commit is green on macOS
+   in run 52106190241).
 
 ## The final report (section 5, plain words)
 
@@ -610,17 +726,72 @@ is where the branch stands:
 - **The owner's homework**, in one place (the runbook): run the key
   ceremony and store the encrypted backup, decide on code signing,
   run the preflight, rehearse on the beta channel, then tag the
-  stable release. One thing needs the owner's wallet or a decision:
-  the repository's GitHub Actions minutes ran out mid-phase, so the
-  branch's final three-OS CI evidence is waiting for capacity - buy
-  minutes, raise the spending limit, or make the repository public
-  (the standard runners are free then), then re-run ci and e2e on
-  the tip; everything else about the tip is verified locally.
+  stable release. The Actions capacity problem is behind us - the
+  repository is public, the standard runners are free, the branch's
+  three-OS CI, e2e and dry-run evidence is collected in the CI status
+  section, and the artifact storage that had quietly filled the
+  free account's quota is purged and now expires on a schedule.
+
+## A worked example: an update on disk (0.1.0 -> 0.1.1 -> 0.2.0)
+
+Every line below is the real output of the e2e proof's Windows run
+(52098101254, the `update proof (windows-latest)` job), with the
+work directory `D:\a\_temp\enjiin-e2e`. The feed is FakeFeed on the
+loopback, serving a catalog signed with a throwaway key; the
+PostgreSQL behind it is the stub archive (458,752 bytes, padded so
+sizes never depend on compression luck).
+
+**Install 0.1.0 and provision (scenario 1).** `Setup.exe --silent`
+installs per-user into the Velopack root; the first run provisions
+headlessly:
+
+```
+Reconciling components for the managed database mode...
+postgresql   17.12.0 via Managed - Installed from the catalog to
+    D:\a\_temp\enjiin-e2e\components-a\postgresql\17.12.0.
+postgresql 17.12.0: healthy
+```
+
+Exactly one archive download hit the feed (the request log is part
+of the assertion); every component file's hash and timestamp is
+recorded as the baseline.
+
+**Update to 0.1.1 (scenario 2).** `EnJiin update check` exits 3 and
+prints `Update available: 0.1.0 -> 0.1.1.  End-to-end test build
+0.1.1.`; `update download` shows `Downloading 0.1.1: 4% 70% 100%`,
+then `Downloaded EnJiin 0.1.1. Run 'EnJiin update apply' to install
+it.`; `update apply --no-restart` exits 0 with `EnJiin 0.1.1 will be
+applied when this EnJiin process exits.`, and after the update the
+installed version reads `the installed version is now 0.1.1` (the
+delta itself: `Delta processed 0127 files. 0014 patched, 0113
+unchanged`). The assertions behind the pass line: every component
+file under `components-a\postgresql\17.12.0` is byte-identical with
+its baseline timestamp, the workspace marker and the settings file
+are unchanged, and FakeFeed's log shows zero component downloads -
+the app update cost the app only.
+
+**Update to 0.2.0, which needs a newer component (scenario 3).**
+0.2.0's manifest requires >=17.13; the catalog now lists both. The
+app update runs exactly as before (`Downloading 0.2.0: ... 100%`,
+`the installed version is now 0.2.0`) and fetches no component. On
+the next launch the reconciliation sees the gap and downloads only
+the newer one, side by side with the old:
+
+```
+Reconciling components for the managed database mode...
+postgresql   17.13.0 via Managed - Installed from the catalog to
+    D:\a\_temp\enjiin-e2e\components-a\postgresql\17.13.0.
+```
+
+`components-a\postgresql\17.12.0` is untouched (the gc keeps the
+newest two unreferenced versions; two imported older stubs, 17.11.0
+and 17.10.0, prove the collector: `Removed 1 old version(s).`).
 
 ## Next in this branch
 
-Nothing. Phase 3's work is complete on this branch; what remains is
-the owner's: restore Actions capacity, re-run the ci and e2e
-workflows on the tip to collect the final three-OS evidence, run the
-release dry run (an ephemeral `v*-dryrun.N` tag), then merge.
+Nothing. Phase 3's work is complete on this branch, and the evidence
+is collected: the three-OS CI and e2e runs and the release dry run
+are recorded in the CI status section. What remains is the owner's:
+run the preflight, rehearse on the beta channel, tag the stable
+release, then merge.
 
