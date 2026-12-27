@@ -448,18 +448,22 @@ including a re-run of c0bb8dc, which was green hours earlier - failed
 within seconds with no runner ever picking the job up (runner_id 0,
 zero steps), on every operating system. The repository is public
 now, so the standard runners are free and unlimited, and the branch
-has collected its evidence (c6bdfff, the tip with the phase's final
-code changes):
+has collected its evidence - complete on the final tip aeae3bc, and
+on c6bdfff, the tip with the phase's final code changes:
 
-- **CI green on all three OSes + gates**: run
+- **CI green on all three OSes + gates** (final tip): run
+  [52118418010](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52118418010);
+  the same on the code tip, run
   [52106196574](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106196574).
-- **Code scanning**: green, run
-  [52106196366](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106196366).
-- **The e2e proof** on the same tip: run
-  [52106190241](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106190241)
-  (all three operating systems).
-- **The real-server proofs on all three operating systems**: run
-  [52106190258](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106190258)
+- **Code scanning** (final tip): run
+  [52118417954](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52118417954).
+- **The e2e proof, all three OSes** (final tip): run
+  [52118410586](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52118410586);
+  the same on the code tip, run
+  [52106190241](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106190241).
+- **The real-server proofs on all three operating systems** (final tip):
+  run
+  [52118410566](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52118410566)
   - the EF migrations, the guarded migrator's backup, the repository
   round trips and a real PostgreSQL 17 container on ubuntu; the real
   EDB 17.12 archive on Windows; the same archive under Rosetta 2 on
@@ -474,10 +478,15 @@ code changes):
   e2e proof on Windows and Linux, and the draft and the ephemeral
   tag deleted at the end, exactly as designed. One leg stayed
   victim to the macOS pool: the dry run's own macOS e2e job never
-  got a runner (five attempts, each cancelled by the platform's
-  fifteen-minute queue rule with zero steps) - the identical e2e
-  workflow on the identical commit is green on macOS in run
-  [52106190241](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106190241),
+  got a runner - every attempt was cancelled by the platform's
+  fifteen-minute queue rule with zero steps, and once the publish
+  job had deleted the ephemeral tag, further retries cannot even
+  check the run out (a self-cleaning run cannot be retried past its
+  own cleanup; a fresh dry run rehearses it). The identical e2e
+  workflow on the identical code is green on macOS in runs
+  [52106190241](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52106190241)
+  and
+  [52118410586](https://github.com/hatamihanzamorteza/EnJiin/actions/runs/52118410586),
   which is the evidence that counts. (The earlier dry runs -
   `v0.2.0-dryrun.1` through `.3` - are the runs that caught the
   real-postgres workflow's broken pin and then the socket-directory
@@ -659,7 +668,7 @@ The phase brief's acceptance list, checked against reality:
 
 1. Install on a clean machine, first run, wizard provisions and the
    database starts - **proven** by the e2e "first run" scenario on
-   all three OSes, green on the branch tip (run 52106190241; the run
+   all three OSes, green on the branch tip (run 52118410586; the run
    URLs are in the CI status section).
 2. Update to a newer build, components kept - **proven** by the
    "keep-components" and "newer-component" e2e scenarios (scenario 8
