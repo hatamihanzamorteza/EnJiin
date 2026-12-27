@@ -101,6 +101,37 @@ public sealed class PostgresClusterTests : IDisposable
     }
 
     [Fact]
+    public void A_stale_pin_from_a_moved_directory_is_re_written()
+    {
+        // The upgrade's swap renames the directory a configuration was
+        // pinned to ('cluster-upgrade' becomes 'cluster'): a pin to the
+        // old path is as fatal as no pin at all, so the next start must
+        // re-pin to where the directory lives now.
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var original = Path.Combine(_root, "database", "cluster-upgrade");
+        Directory.CreateDirectory(original);
+        File.WriteAllText(
+            Path.Combine(original, "postgresql.conf"),
+            $"# the cluster\nunix_socket_directories = '{original}'\n");
+
+        var moved = Path.Combine(_root, "database", "cluster");
+        Directory.CreateDirectory(moved);
+        File.Copy(
+            Path.Combine(original, "postgresql.conf"),
+            Path.Combine(moved, "postgresql.conf"));
+
+        PostgresCluster.EnsureWritableSocketDirectory(moved);
+
+        var text = File.ReadAllText(Path.Combine(moved, "postgresql.conf"));
+        Assert.Contains($"unix_socket_directories = '{moved}'", text, StringComparison.Ordinal);
+        Assert.DoesNotContain($"unix_socket_directories = '{original}'", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_socket_directory_is_written_once_not_per_start()
     {
         var dataDirectory = PostgresCluster.GetDataDirectory(_root);

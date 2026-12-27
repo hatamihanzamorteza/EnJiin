@@ -35,7 +35,10 @@ public static class PostgresCluster
     /// <c>/var/run/postgresql</c> as the default socket directory, a
     /// location the server cannot write without root, so it never
     /// starts. The socket goes into the data directory itself:
-    /// cluster-owned, already writable, one cluster per directory.
+    /// cluster-owned, already writable, one cluster per directory. The
+    /// pin is re-written whenever the directory moves - the upgrade's
+    /// swap renames the directory a configuration was pinned to, and a
+    /// stale path is as fatal as no pin at all.
     /// Windows has no Unix sockets and gets no line (the setting is
     /// simply unused there, but a line the platform does not know
     /// would stop the server).
@@ -56,25 +59,30 @@ public static class PostgresCluster
             return;
         }
 
-        // initdb's fresh configuration carries the setting as a COMMENTED
-        // sample line ("#unix_socket_directories = '/var/run/postgresql'"):
-        // a plain text search would always find it and never write the pin
-        // - exactly how the first ubuntu run failed. Only a line that
-        // actually sets the parameter counts.
-        var alreadyPinned = File.ReadAllLines(configurationPath)
-            .Any(line => line.TrimStart().StartsWith(setting, StringComparison.Ordinal));
-        if (alreadyPinned)
+        // In postgresql.conf a single-quoted value escapes the
+        // backslash and the quote with a backslash.
+        var escaped = dataDirectory.Replace("\\", "\\\\").Replace("'", "\\'");
+        var pinned = $"{setting} = '{escaped}'";
+
+        // initdb's fresh configuration carries the setting as a
+        // COMMENTED sample line ("#unix_socket_directories = ..."): a
+        // plain text search would always find it and never write the
+        // pin. Only a line that actually sets the parameter counts -
+        // and only a line still pointing at this directory stays.
+        var lines = File.ReadAllLines(configurationPath);
+        var active = lines.Where(
+            line => line.TrimStart().StartsWith(setting, StringComparison.Ordinal)).ToList();
+        if (active.Count == 1 && active[0].Trim() == pinned)
         {
             return;
         }
 
-        // In postgresql.conf a single-quoted value escapes the
-        // backslash and the quote with a backslash.
-        var escaped = dataDirectory.Replace("\\", "\\\\").Replace("'", "\\'");
-        File.AppendAllText(
-            configurationPath,
-            "\n# Added by EnJiin: keep the Unix socket inside this cluster's own directory.\n"
-                + $"{setting} = '{escaped}'\n");
+        var kept = lines.Where(
+            line => !line.TrimStart().StartsWith(setting, StringComparison.Ordinal)).ToList();
+        kept.Add(string.Empty);
+        kept.Add("# Added by EnJiin: keep the Unix socket inside this cluster's own directory.");
+        kept.Add(pinned);
+        File.WriteAllLines(configurationPath, kept);
     }
 
     /// <summary>
