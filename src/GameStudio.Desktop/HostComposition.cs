@@ -82,6 +82,11 @@ internal static class HostComposition
             builder.Services.AddSingleton<ISettingsService>(_ => new JsonSettingsService(stateRoot));
             builder.Services.AddSecretStore(stateRoot);
 
+            // The settings pages' ports: the shell, the database
+            // snapshot, the about facts, the diagnostics and the update
+            // check - all against the same resolved roots and services.
+            builder.Services.AddSettingsProviders(context);
+
             // The update subsystem: the Velopack adapter (Infrastructure),
             // the persisted check/health state, and the policy coordinator
             // (Application, no Velopack types). The channel comes from the

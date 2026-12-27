@@ -296,6 +296,49 @@ and the DatabaseChoicePersister tests.
   6 real-server tests. All suites green locally (621 tests, 6
   real-server ones skipped without a server) and in CI.
 
+## P3 - the Settings pages
+
+- **Storage**: the table of components this machine provides (id,
+  version, origin, path, on-disk size) - managed installs plus the
+  discovered external ones - with the actions on each. Verify runs the
+  catalog health check; Repair and Re-download remove the managed copy
+  and reconcile it back from the catalog, the button being the explicit
+  consent; Relocate copies a managed component to a folder the user
+  chooses, verifies the copy file-by-file, and only then switches the
+  pointer (the user-chosen component path), discarding the copy and
+  leaving everything untouched on any failure; relocating into the
+  projects workspace is refused, and an external installation is never
+  moved or modified - Remove on an external row only drops the pointer.
+- **Updates**: the channel, the behaviour (automatic / prompt / manual
+  / disabled), when the last check happened, a Check-now button running
+  the same update service the banner and the CLI use, and the offered
+  release notes.
+- **Database**: the mode, the managed cluster's status (its major
+  version from PG_VERSION, its data directory), the backup directory
+  and an open-backups button. The external connection string still only
+  ever goes to the secret store.
+- **About**: the version, the source revision of the build, the
+  licence, and the compliance documents - the CycloneDX SBOM and
+  THIRD-PARTY-NOTICES.txt are now shipped INSIDE every installer (the
+  release pipeline writes them into each publish directory and fails
+  the pack when they are missing) and open in place from the page.
+- **Diagnostics**: open the log folder, copy the redacted diagnostics
+  (the same text the failure window shows, secrets and personal paths
+  redacted).
+- No logic in views: everything above runs through the component
+  service, the settings service, the update service and small ports
+  (host integration, database status, about facts, diagnostics, file
+  operations) implemented by the desktop host. The file I/O the
+  Relocate flow performs goes through a port with fakes in tests.
+- Tests added: 18 settings-page tests (general load/save, the storage
+  table, verify, repair-with-explicit-consent, relocate copy/verify/
+  pointer-switch, relocate refusing the workspace, relocate rolling
+  back on a failed copy, remove managed and external rows, the update
+  check with notes, update persistence, the database snapshot and
+  persistence, about facts, diagnostics copy and open). All suites
+  green locally (639 tests, 6 real-server ones skipped without a
+  server).
+
 ## Decisions this far (owner can override)
 
 - ADR 0012: `--first-run --accept-defaults` runs the wizard's own view

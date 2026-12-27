@@ -183,6 +183,15 @@ public interface IComponentService
     Task<bool> VerifyAsync(string id);
 
     /// <summary>
+    /// Removes one managed version from the store: the index entry and
+    /// the install directory. External installations are never touched
+    /// by this; a later reconciliation re-acquires what a build needs.
+    /// </summary>
+    /// <param name="id">The component identifier.</param>
+    /// <param name="version">The exact version to remove.</param>
+    void RemoveFromStore(string id, string version);
+
+    /// <summary>
     /// Imports a component from a local file or directory without network
     /// access.
     /// </summary>

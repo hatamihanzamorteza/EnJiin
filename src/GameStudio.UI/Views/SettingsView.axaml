@@ -3,47 +3,200 @@
              xmlns:vm="clr-namespace:GameStudio.UI.ViewModels"
              x:Class="GameStudio.UI.Views.SettingsView"
              x:DataType="vm:SettingsViewModel">
-  <ScrollViewer Padding="24">
-    <StackPanel Spacing="16" MaxWidth="560" HorizontalAlignment="Left">
-      <TextBlock Text="{Binding Title}" Classes="pageTitle" />
+  <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Title}" Classes="pageTitle" Margin="24,24,24,12" />
 
-      <StackPanel Spacing="4">
-        <TextBlock Text="Workspace root" Classes="fieldLabel" />
-        <TextBox Text="{Binding WorkspaceRoot}" PlaceholderText="The folder your game projects are generated in" />
-      </StackPanel>
+    <TabControl Margin="0" Background="Transparent">
 
-      <StackPanel Spacing="4">
-        <TextBlock Text="Database" Classes="fieldLabel" />
-        <ComboBox Width="240"
-                  ItemsSource="{Binding DatabaseModes}"
-                  SelectedItem="{Binding DatabaseMode}" />
-      </StackPanel>
+      <!-- General -->
+      <TabItem Header="General">
+        <ScrollViewer Padding="24">
+          <StackPanel Spacing="16" MaxWidth="560" HorizontalAlignment="Left">
+            <StackPanel Spacing="4">
+              <TextBlock Text="Workspace root" Classes="fieldLabel" />
+              <TextBox Text="{Binding WorkspaceRoot}" PlaceholderText="The folder your game projects are generated in" />
+              <TextBlock Text="Applies to projects created after saving." Classes="hintText" />
+            </StackPanel>
 
-      <StackPanel Spacing="4" IsVisible="{Binding IsExternalDatabase}">
-        <TextBlock Text="External connection string" Classes="fieldLabel" />
-        <TextBox Text="{Binding ExternalConnectionString}"
-                 PlaceholderText="Host=localhost;Port=5432;Database=gamestudio;..."
-                 UseFloatingPlaceholder="True" />
-        <TextBlock Text="Stored in the OS secret store, never in a plain-text file."
-                   Classes="hintText" TextWrapping="Wrap" />
-      </StackPanel>
+            <StackPanel Spacing="4">
+              <TextBlock Text="Theme" Classes="fieldLabel" />
+              <ComboBox Width="180"
+                        ItemsSource="{Binding ThemeModes}"
+                        SelectedItem="{Binding ThemeMode}" />
+            </StackPanel>
 
-      <StackPanel Spacing="4">
-        <TextBlock Text="Theme" Classes="fieldLabel" />
-        <ComboBox Width="180"
-                  ItemsSource="{Binding ThemeModes}"
-                  SelectedItem="{Binding ThemeMode}" />
-      </StackPanel>
+            <Button Content="Save" Classes="primary" Command="{Binding SaveCommand}" HorizontalAlignment="Left" />
+            <TextBlock Text="{Binding StatusMessage}" Classes="statusText" TextWrapping="Wrap" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
 
-      <StackPanel Spacing="4">
-        <TextBlock Text="Update channel" Classes="fieldLabel" />
-        <ComboBox Width="180"
-                  ItemsSource="{Binding UpdateChannels}"
-                  SelectedItem="{Binding UpdateChannel}" />
-      </StackPanel>
+      <!-- Storage -->
+      <TabItem Header="Storage">
+        <ScrollViewer Padding="24">
+          <StackPanel Spacing="12" MaxWidth="860" HorizontalAlignment="Stretch">
+            <TextBlock Text="Components this machine provides for EnJiin. External installations are never modified - EnJiin only stops pointing at them."
+                       Classes="hintText" TextWrapping="Wrap" />
+            <ItemsControl ItemsSource="{Binding Storage.Rows}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="vm:ComponentRowViewModel">
+                  <Border Classes="componentRow" Padding="12" Margin="0,0,0,8" CornerRadius="8">
+                    <StackPanel Spacing="6">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                          <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock Text="{Binding Id}" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding Version}" />
+                            <TextBlock Text="{Binding OriginText}" Classes="hintText" />
+                          </StackPanel>
+                          <TextBlock Text="{Binding Path}" Classes="hintText" TextTrimming="CharacterEllipsis"
+                                     ToolTip.Tip="{Binding Path}" />
+                          <TextBlock Text="{Binding SizeText}" Classes="hintText" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="1" Text="{Binding StatusText}" Classes="statusText"
+                                   VerticalAlignment="Center" />
+                      </Grid>
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="Verify" Command="{Binding $parent[ItemsControl].((vm:ComponentStorageViewModel)DataContext).VerifyCommand}"
+                                CommandParameter="{Binding}" />
+                        <Button Content="Repair" Command="{Binding $parent[ItemsControl].((vm:ComponentStorageViewModel)DataContext).RepairCommand}"
+                                CommandParameter="{Binding}"
+                                IsVisible="{Binding IsManaged}" />
+                        <Button Content="Re-download" Command="{Binding $parent[ItemsControl].((vm:ComponentStorageViewModel)DataContext).RedownloadCommand}"
+                                CommandParameter="{Binding}"
+                                IsVisible="{Binding IsManaged}" />
+                        <Button Content="Relocate" Command="{Binding $parent[ItemsControl].((vm:ComponentStorageViewModel)DataContext).RelocateCommand}"
+                                CommandParameter="{Binding}"
+                                IsVisible="{Binding IsManaged}" />
+                        <Button Content="Remove" Command="{Binding $parent[ItemsControl].((vm:ComponentStorageViewModel)DataContext).RemoveCommand}"
+                                CommandParameter="{Binding}" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Text="{Binding Storage.StatusMessage}" Classes="statusText" TextWrapping="Wrap" />
+            <ProgressBar IsIndeterminate="True" IsVisible="{Binding Storage.IsBusy}" MaxHeight="4" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
 
-      <Button Content="Save" Classes="primary" Command="{Binding SaveCommand}" HorizontalAlignment="Left" />
-      <TextBlock Text="{Binding StatusMessage}" Classes="statusText" />
-    </StackPanel>
-  </ScrollViewer>
+      <!-- Updates -->
+      <TabItem Header="Updates">
+        <ScrollViewer Padding="24">
+          <StackPanel Spacing="16" MaxWidth="560" HorizontalAlignment="Left"
+                      DataContext="{Binding Updates}" x:DataType="vm:UpdatesSettingsViewModel">
+            <StackPanel Spacing="4">
+              <TextBlock Text="Channel" Classes="fieldLabel" />
+              <ComboBox Width="180"
+                        ItemsSource="{Binding UpdateChannels}"
+                        SelectedItem="{Binding UpdateChannel}" />
+            </StackPanel>
+
+            <StackPanel Spacing="4">
+              <TextBlock Text="Behaviour" Classes="fieldLabel" />
+              <ComboBox Width="280"
+                        ItemsSource="{Binding UpdateBehaviours}"
+                        SelectedItem="{Binding UpdateBehaviour}" />
+            </StackPanel>
+
+            <Button Content="Save" Classes="primary" Command="{Binding SaveCommand}" HorizontalAlignment="Left" />
+            <TextBlock Text="{Binding StatusMessage}" Classes="statusText" TextWrapping="Wrap" />
+
+            <Separator />
+            <TextBlock Text="{Binding LastCheckText}" Classes="hintText" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Content="Check now" Command="{Binding CheckNowCommand}" />
+              <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" MaxHeight="4" Width="120" />
+            </StackPanel>
+            <TextBlock Text="{Binding StatusMessage}" Classes="statusText" TextWrapping="Wrap" />
+
+            <StackPanel Spacing="4" IsVisible="{Binding HasReleaseNotes}">
+              <TextBlock Text="Release notes" Classes="fieldLabel" />
+              <Border Background="{DynamicResource SystemControlBackgroundAltAltBrush}"
+                      CornerRadius="8" Padding="12">
+                <TextBlock Text="{Binding ReleaseNotes}" TextWrapping="Wrap" />
+              </Border>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Database -->
+      <TabItem Header="Database">
+        <ScrollViewer Padding="24">
+          <StackPanel Spacing="16" MaxWidth="560" HorizontalAlignment="Left"
+                      DataContext="{Binding Database}" x:DataType="vm:DatabaseSettingsViewModel">
+            <StackPanel Spacing="4">
+              <TextBlock Text="Mode" Classes="fieldLabel" />
+              <ComboBox Width="240"
+                        ItemsSource="{Binding DatabaseModes}"
+                        SelectedItem="{Binding DatabaseMode}" />
+            </StackPanel>
+
+            <StackPanel Spacing="4" IsVisible="{Binding IsExternalDatabase}">
+              <TextBlock Text="External connection string" Classes="fieldLabel" />
+              <TextBox Text="{Binding ExternalConnectionString}"
+                       PlaceholderText="Host=localhost;Port=5432;Database=gamestudio;..."
+                       UseFloatingPlaceholder="True" />
+              <TextBlock Text="Stored in the OS secret store, never in a plain-text file."
+                         Classes="hintText" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Button Content="Save" Classes="primary" Command="{Binding SaveCommand}" HorizontalAlignment="Left" />
+            <TextBlock Text="{Binding StatusMessage}" Classes="statusText" TextWrapping="Wrap" />
+
+            <Separator />
+            <TextBlock Text="Managed database" Classes="fieldLabel" />
+            <TextBlock Text="{Binding ClusterStatusText}" Classes="hintText" TextWrapping="Wrap" />
+            <StackPanel Spacing="4">
+              <TextBlock Text="Backups" Classes="fieldLabel" />
+              <TextBlock Text="{Binding BackupDirectory}" Classes="hintText" TextWrapping="Wrap" />
+              <Button Content="Open backups" Command="{Binding OpenBackupsCommand}" HorizontalAlignment="Left" />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- About -->
+      <TabItem Header="About">
+        <ScrollViewer Padding="24">
+          <StackPanel Spacing="10" MaxWidth="560" HorizontalAlignment="Left"
+                      DataContext="{Binding About}" x:DataType="vm:AboutViewModel">
+            <TextBlock Text="{Binding VersionText}" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding CommitText}" Classes="hintText" />
+            <TextBlock Text="{Binding LicenceText}" Classes="hintText" TextWrapping="Wrap" />
+            <Separator />
+            <TextBlock Text="Compliance" Classes="fieldLabel" />
+            <StackPanel Spacing="6">
+              <Button Content="Open the third-party notices" Command="{Binding OpenNoticesCommand}"
+                      IsVisible="{Binding HasNotices}" HorizontalAlignment="Left" />
+              <Button Content="Open the software bill of materials (SBOM)" Command="{Binding OpenSbomCommand}"
+                      IsVisible="{Binding HasSbom}" HorizontalAlignment="Left" />
+              <TextBlock Text="The notices and the SBOM ship inside the installation folder of EnJiin."
+                         Classes="hintText" TextWrapping="Wrap" IsVisible="{Binding HasNotices}" />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Diagnostics -->
+      <TabItem Header="Diagnostics">
+        <ScrollViewer Padding="24">
+          <StackPanel Spacing="16" MaxWidth="560" HorizontalAlignment="Left"
+                      DataContext="{Binding Diagnostics}" x:DataType="vm:DiagnosticsViewModel">
+            <TextBlock Text="The diagnostics text is redacted: secrets and personal paths never appear in it."
+                       Classes="hintText" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Content="Open the log folder" Command="{Binding OpenLogsCommand}" />
+              <Button Content="Copy diagnostics" Command="{Binding CopyDiagnosticsCommand}" />
+            </StackPanel>
+            <TextBlock Text="{Binding StatusMessage}" Classes="statusText" TextWrapping="Wrap" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+    </TabControl>
+  </DockPanel>
 </UserControl>

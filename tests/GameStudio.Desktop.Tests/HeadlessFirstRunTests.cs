@@ -273,6 +273,10 @@ public sealed class HeadlessFirstRunTests : IDisposable
             return Task.FromResult<IReadOnlyList<ComponentStatus>>([]);
         }
 
+        public void RemoveFromStore(string id, string version)
+        {
+        }
+
         public Task<IReadOnlyList<ComponentPlan>> PlanAsync(DatabaseMode databaseMode, CancellationToken cancellationToken)
         {
             Planned++;

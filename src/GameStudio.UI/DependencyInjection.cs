@@ -23,6 +23,7 @@ public static class UIServiceCollectionExtensions
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<ISettingsService, JsonSettingsService>();
         services.AddSingleton<IThemeService, ThemeService>();
+        services.AddSingleton<IComponentFileOperations, ComponentFileOperations>();
         services.AddSingleton<MainWindowViewModel>();
 
         services.AddTransient<DashboardViewModel>();
@@ -32,6 +33,11 @@ public static class UIServiceCollectionExtensions
         services.AddTransient<AssetsViewModel>();
         services.AddTransient<DocumentationViewModel>();
         services.AddTransient<SettingsViewModel>();
+        services.AddTransient<ComponentStorageViewModel>();
+        services.AddTransient<UpdatesSettingsViewModel>();
+        services.AddTransient<DatabaseSettingsViewModel>();
+        services.AddTransient<AboutViewModel>();
+        services.AddTransient<DiagnosticsViewModel>();
 
         services.AddTransient<ProjectWizardViewModel>();
         services.AddTransient<BasicInfoStepViewModel>();

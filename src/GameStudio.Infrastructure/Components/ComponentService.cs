@@ -426,6 +426,18 @@ public sealed class ComponentService : IComponentService, IComponentLocator
     }
 
     /// <inheritdoc />
+    public void RemoveFromStore(string id, string version)
+    {
+        if (!ComponentId.TryParse(id, out var componentId))
+        {
+            throw new ArgumentException($"'{id}' is not a valid component id.", nameof(id));
+        }
+
+        var parsedVersion = ComponentVersion.Parse(version);
+        _store.Unregister(componentId, parsedVersion);
+    }
+
+    /// <inheritdoc />
     public ComponentLocation? Locate(string id)
     {
         if (string.IsNullOrWhiteSpace(id) || !ComponentId.TryParse(id, out var componentId))

@@ -1,38 +1,66 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using GameStudio.Application;
 using GameStudio.UI.Services;
-using DbMode = GameStudio.Application.DatabaseMode;
 
 namespace GameStudio.UI.ViewModels;
 
 /// <summary>
-/// The settings page: storage, database, theme and updates. Secrets are
-/// handled by the secret store; the external connection string never lands
-/// in the settings file.
+/// The settings page: general settings (workspace, theme) plus the
+/// sections that own their own persistence - the component storage
+/// table, updates, the database, about and diagnostics. Each section is
+/// a view model behind the same command-line and component services the
+/// rest of the application uses; the view contains no logic.
 /// </summary>
 public sealed partial class SettingsViewModel : ViewModelBase
 {
     private readonly ISettingsService _settingsService;
     private readonly IThemeService _themeService;
-    private readonly ISecretStore _secretStore;
 
-    /// <summary>Initializes a new instance of the <see cref="SettingsViewModel"/> class.</summary>
+    /// <summary>
+    /// Initializes the settings page.
+    /// </summary>
     /// <param name="settingsService">The settings service.</param>
     /// <param name="themeService">The theme service.</param>
-    /// <param name="secretStore">The secret store persisting the external connection string.</param>
+    /// <param name="storage">The component storage section.</param>
+    /// <param name="updates">The updates section.</param>
+    /// <param name="database">The database section.</param>
+    /// <param name="about">The about section.</param>
+    /// <param name="diagnostics">The diagnostics section.</param>
     public SettingsViewModel(
         ISettingsService settingsService,
         IThemeService themeService,
-        ISecretStore secretStore)
+        ComponentStorageViewModel storage,
+        UpdatesSettingsViewModel updates,
+        DatabaseSettingsViewModel database,
+        AboutViewModel about,
+        DiagnosticsViewModel diagnostics)
     {
-        _settingsService = settingsService;
-        _themeService = themeService;
-        _secretStore = secretStore;
+        _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
+        _themeService = themeService ?? throw new ArgumentNullException(nameof(themeService));
+        Storage = storage ?? throw new ArgumentNullException(nameof(storage));
+        Updates = updates ?? throw new ArgumentNullException(nameof(updates));
+        Database = database ?? throw new ArgumentNullException(nameof(database));
+        About = about ?? throw new ArgumentNullException(nameof(about));
+        Diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
     }
 
     /// <summary>Gets the page header.</summary>
     public override string Title => "Settings";
+
+    /// <summary>Gets the component storage section.</summary>
+    public ComponentStorageViewModel Storage { get; }
+
+    /// <summary>Gets the updates section.</summary>
+    public UpdatesSettingsViewModel Updates { get; }
+
+    /// <summary>Gets the database section.</summary>
+    public DatabaseSettingsViewModel Database { get; }
+
+    /// <summary>Gets the about section.</summary>
+    public AboutViewModel About { get; }
+
+    /// <summary>Gets the diagnostics section.</summary>
+    public DiagnosticsViewModel Diagnostics { get; }
 
     /// <summary>Gets the selectable theme modes.</summary>
     public IReadOnlyList<string> ThemeModes { get; } =
@@ -42,89 +70,38 @@ public sealed partial class SettingsViewModel : ViewModelBase
         IThemeService.DarkMode,
     ];
 
-    /// <summary>Gets the selectable database modes.</summary>
-    public IReadOnlyList<string> DatabaseModes { get; } =
-    [
-        DatabaseModeNames.Managed,
-        DatabaseModeNames.External,
-    ];
-
     /// <summary>Gets or sets the root folder of the generated project workspaces.</summary>
     [ObservableProperty]
     private string _workspaceRoot = string.Empty;
 
-    /// <summary>Gets or sets the selected database mode.</summary>
-    [ObservableProperty]
-    private string _databaseMode = DatabaseModeNames.Managed;
-
-    /// <summary>
-    /// Gets or sets the external connection string. It is stored in the
-    /// secret store when saving; blank keeps the stored one.
-    /// </summary>
-    [ObservableProperty]
-    private string _externalConnectionString = string.Empty;
-
     /// <summary>Gets or sets the theme mode.</summary>
     [ObservableProperty]
     private string _themeMode = AppSettings.Default.ThemeMode;
-
-    /// <summary>Gets or sets the update channel.</summary>
-    [ObservableProperty]
-    private string _updateChannel = AppSettings.DefaultUpdateChannel;
-
-    /// <summary>Gets a value indicating whether the external connection settings apply.</summary>
-    public bool IsExternalDatabase => DatabaseMode == DatabaseModeNames.External;
-
-    /// <summary>Gets the selectable update channels.</summary>
-    public IReadOnlyList<string> UpdateChannels { get; } =
-    [
-        AppSettings.DefaultUpdateChannel,
-        "Beta",
-        "Nightly",
-    ];
 
     /// <inheritdoc />
     public override async Task LoadAsync(CancellationToken cancellationToken)
     {
         var settings = _settingsService.Load();
         WorkspaceRoot = settings.WorkspaceRoot;
-        DatabaseMode = settings.DatabaseMode == DbMode.External
-            ? DatabaseModeNames.External
-            : DatabaseModeNames.Managed;
         ThemeMode = settings.ThemeMode;
-        UpdateChannel = settings.UpdateChannel;
-        ExternalConnectionString = await _secretStore.LoadAsync(settings.ExternalDatabaseSecretKey)
-            ?? string.Empty;
-        StatusMessage = string.Empty;
+        Storage.DatabaseMode = settings.DatabaseMode;
+        await Task.WhenAll(
+            Storage.LoadAsync(cancellationToken),
+            Updates.LoadAsync(cancellationToken),
+            Database.LoadAsync(cancellationToken),
+            About.LoadAsync(cancellationToken),
+            Diagnostics.LoadAsync(cancellationToken)).ConfigureAwait(true);
     }
 
-    /// <summary>Persists the settings, applies the theme and stores the connection string.</summary>
+    /// <summary>Persists the general settings and applies the theme.</summary>
     /// <returns>A command that saves the settings.</returns>
     [RelayCommand]
-    private async Task SaveAsync()
+    private void Save()
     {
-        var mode = DatabaseMode == DatabaseModeNames.External
-            ? DbMode.External
-            : DbMode.Managed;
-
-        var settings = new AppSettings(
-            WorkspaceRoot.Trim(),
-            mode,
-            AppSettings.ExternalDatabaseSecretKeyName,
-            ThemeMode,
-            UpdateChannel.Trim(),
-            FirstRunCompleted: true);
-        _settingsService.Save(settings);
-
-        if (mode == DbMode.External && !string.IsNullOrWhiteSpace(ExternalConnectionString))
-        {
-            await _secretStore.SaveAsync(
-                settings.ExternalDatabaseSecretKey,
-                ExternalConnectionString.Trim());
-        }
-
+        var settings = _settingsService.Load();
+        _settingsService.Save(settings with { WorkspaceRoot = WorkspaceRoot.Trim() });
         _themeService.Apply(ThemeMode);
-        StatusMessage = "Settings saved.";
+        StatusMessage = "Settings saved. The workspace applies to new projects.";
     }
 
     partial void OnThemeModeChanged(string value)
@@ -134,20 +111,5 @@ public sealed partial class SettingsViewModel : ViewModelBase
         {
             _themeService.Apply(value);
         }
-    }
-
-    partial void OnDatabaseModeChanged(string value)
-    {
-        OnPropertyChanged(nameof(IsExternalDatabase));
-    }
-
-    /// <summary>Display names of the database modes.</summary>
-    public static class DatabaseModeNames
-    {
-        /// <summary>The private local instance.</summary>
-        public const string Managed = "Managed (local)";
-
-        /// <summary>An existing server supplied by the user.</summary>
-        public const string External = "External server";
     }
 }

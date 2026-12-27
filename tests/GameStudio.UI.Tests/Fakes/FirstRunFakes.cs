@@ -159,6 +159,24 @@ internal sealed class FakeComponentService : IComponentService
     /// <summary>Gets or sets the plans returned by <see cref="PlanAsync"/>.</summary>
     public IReadOnlyList<ComponentPlan> Plans { get; set; } = [];
 
+    /// <summary>Gets or sets the installs reported by <see cref="ListInstalled"/>.</summary>
+    public IReadOnlyList<ComponentStatus> Installed { get; set; } = [];
+
+    /// <summary>Gets or sets the health-check answers by component id.</summary>
+    public Dictionary<string, bool> Verified { get; set; } = [];
+
+    /// <summary>Gets the (id, version) pairs removed from the store so far.</summary>
+    public List<(string Id, string Version)> Removed { get; } = [];
+
+    /// <summary>Gets the ids RemoveFromStore was called with, in order.</summary>
+    public List<string> RemovedIds { get; } = [];
+
+    /// <summary>Gets the options of the last reconciliation, when one ran.</summary>
+    public ComponentReconcileOptions? LastReconcileOptions { get; private set; }
+
+    /// <summary>Gets or sets the statuses returned by the next reconciliation.</summary>
+    public IReadOnlyList<ComponentStatus> ReconcileResult { get; set; } = [];
+
     /// <summary>Gets or sets the status returned by <see cref="ImportAsync"/>.</summary>
     public ComponentStatus ImportResult { get; set; } = new(
         "postgresql",
@@ -180,7 +198,8 @@ internal sealed class FakeComponentService : IComponentService
         CancellationToken cancellationToken,
         ComponentReconcileOptions? options = null)
     {
-        return Task.FromResult<IReadOnlyList<ComponentStatus>>([]);
+        LastReconcileOptions = options;
+        return Task.FromResult(ReconcileResult);
     }
 
     /// <inheritdoc />
@@ -193,13 +212,21 @@ internal sealed class FakeComponentService : IComponentService
     /// <inheritdoc />
     public IReadOnlyList<ComponentStatus> ListInstalled()
     {
-        return [];
+        return Installed;
+    }
+
+    /// <inheritdoc />
+    public void RemoveFromStore(string id, string version)
+    {
+        Removed.Add((id, version));
+        RemovedIds.Add(id);
+        Installed = Installed.Where(entry => entry.Id != id || entry.Version != version).ToList();
     }
 
     /// <inheritdoc />
     public Task<bool> VerifyAsync(string id)
     {
-        return Task.FromResult(true);
+        return Task.FromResult(Verified.TryGetValue(id, out var healthy) && healthy);
     }
 
     /// <inheritdoc />
