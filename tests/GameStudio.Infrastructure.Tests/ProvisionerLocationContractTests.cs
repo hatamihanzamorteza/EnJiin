@@ -117,7 +117,7 @@ public class ProvisionerLocationContractTests : IDisposable
         return new ComponentRequirement(
             ComponentId.Parse("postgresql"),
             ComponentKind.Service,
-            VersionRange.Parse(">=16.4"),
+            VersionRange.Parse(">=17.0 <18"),
             Required: true,
             Description: "The project database.",
             Condition: ComponentCondition.Always,

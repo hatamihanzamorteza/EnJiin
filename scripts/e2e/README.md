@@ -3,7 +3,7 @@
 These scripts install real EnJiin packages on a real machine and drive
 the whole update promise with the headless CLI (ADR 0011):
 
-- `windows.ps1` - Windows x64, the primary target. Seven scenarios.
+- `windows.ps1` - Windows x64, the primary target. Eight scenarios.
 - `linux.sh` - the AppImage flow, experimental.
 - `macos.sh` - the Setup.pkg flow, experimental.
 - `stub-postgres/` - the fake PostgreSQL tool set the catalog serves
@@ -12,6 +12,9 @@ the whole update promise with the headless CLI (ADR 0011):
   including a minimal wire-protocol server the stub pg_ctl launches, so
   the managed database and the real migrations run end to end; they run
   on the test machine only and never ship).
+- `pad-zip.py` - pads every stub archive to one fixed byte size, so a
+  newer stub minor is never larger than the one whose size the user's
+  standing consent recorded.
 
 Nothing test-aware exists in the product: the scripts use only the
 shipped seams - the machine policy (feed redirect, catalog public key,
@@ -70,6 +73,14 @@ storage roots) and the CLI. Every run:
    the Add/Remove Programs entry (Windows; removing the AppImage or
    the .app elsewhere) leaves the components byte-identical and the
    workspace in place.
+8. **An update that needs a newer component downloads it under the
+   standing consent the first run recorded.** A 0.3.0 build whose
+   manifest requires PostgreSQL >=17.14 <18 (the same major, no more
+   bytes than approved) updates the app of scenario 6; the update
+   itself fetches no components, and the next launch - the `diagnose`
+   command walks exactly the startup reconciliation - downloads
+   exactly the newer stub, visibly with progress lines, keeping the
+   previous version.
 
 ## Running
 

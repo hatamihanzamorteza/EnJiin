@@ -15,16 +15,25 @@ namespace GameStudio.Desktop.Startup;
 internal static class ComponentServiceBuilder
 {
     /// <summary>
+    /// The component the managed local database uses; the only stateful
+    /// component of this build, so the only one whose resolution binds
+    /// to the cluster's major version.
+    /// </summary>
+    public const string DatabaseComponentId = "postgresql";
+
+    /// <summary>
     /// Builds the production component service for a components root.
     /// </summary>
     /// <param name="componentsRoot">The root of the managed component store.</param>
-    /// <param name="settings">The settings whose component paths participate in resolution.</param>
-    /// <param name="policy">The machine policy; its catalog source, trust root and paths win.</param>
+    /// <param name="settings">The settings whose component paths, and standing download consents, participate in resolution.</param>
+    /// <param name="policy">The machine policy; its catalog source, trust root, paths and download policy win.</param>
+    /// <param name="stateRoot">The resolved state root; when given, an existing database cluster binds its component to the cluster's major version, because a data directory only opens with the major that created it.</param>
     /// <returns>The configured component service.</returns>
     public static ComponentService Build(
         string componentsRoot,
         AppSettings settings,
-        GameStudio.Platform.Policy.MachinePolicy policy)
+        GameStudio.Platform.Policy.MachinePolicy policy,
+        string? stateRoot = null)
     {
         ArgumentNullException.ThrowIfNullOrWhiteSpace(componentsRoot);
         ArgumentNullException.ThrowIfNull(settings);
@@ -39,7 +48,46 @@ internal static class ComponentServiceBuilder
             new GameStudio.Platform.Processes.SystemProcessRunner(),
             new GameStudio.Components.Resolution.PathCandidateExpander(
                 new WindowsRegistryLookup()),
-            MergeUserPaths(settings, policy));
+            MergeUserPaths(settings, policy),
+            ResolveDatabaseMajorPin(stateRoot),
+            new ComponentConsentContext(settings.ComponentConsents, policy.NormalizedComponentDownloadPolicy()));
+    }
+
+    /// <summary>
+    /// The major version pin of the database component, from the
+    /// cluster's own <c>PG_VERSION</c>: nothing - not a newer major on
+    /// the machine, not a policy pin, not a download - may hand the
+    /// database binaries of another major than its data directory.
+    /// </summary>
+    /// <param name="stateRoot">The resolved state root; null resolves without the pin.</param>
+    /// <returns>Component ids pinned to their data's major version, or null when no cluster exists.</returns>
+    internal static IReadOnlyDictionary<string, int>? ResolveDatabaseMajorPin(string? stateRoot)
+    {
+        if (string.IsNullOrWhiteSpace(stateRoot))
+        {
+            return null;
+        }
+
+        var major = GameStudio.Infrastructure.Database.PostgresCluster.TryReadMajor(
+            GameStudio.Infrastructure.Database.PostgresCluster.GetDataDirectory(stateRoot));
+        return major is { } pinnedMajor
+            ? new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                [DatabaseComponentId] = pinnedMajor,
+            }
+            : null;
+    }
+
+    /// <summary>
+    /// The version range of the database component in the embedded
+    /// manifest, which a brand-new cluster is pinned to.
+    /// </summary>
+    /// <returns>The range, or null when the manifest declares no such requirement.</returns>
+    internal static GameStudio.Components.Model.VersionRange? EmbeddedDatabaseRange()
+    {
+        var requirement = LoadEmbeddedManifest().Find(
+            GameStudio.Components.Model.ComponentId.Parse(DatabaseComponentId));
+        return requirement?.Range;
     }
 
     /// <summary>

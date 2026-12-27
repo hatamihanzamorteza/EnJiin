@@ -62,9 +62,10 @@ public static class FirstRunWizardBuilder
             new WelcomeStepViewModel(),
             new StorageStepViewModel(storage, picker, new StorageLocationValidator(), appBaseDirectory),
             new ComponentsStepViewModel(
-                componentsRoot => ComponentServiceBuilder.Build(componentsRoot, settings, policy),
+                componentsRoot => ComponentServiceBuilder.Build(componentsRoot, settings, policy, storage.StateRoot),
                 picker,
-                storage.ComponentsRoot),
+                storage.ComponentsRoot,
+                new WindowsComponentPrerequisiteChecker()),
             new DatabaseStepViewModel(tester, LoadExistingSecret),
             new ProvisioningStepViewModel(provisioner))
         {

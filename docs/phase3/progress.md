@@ -209,6 +209,93 @@ and the DatabaseChoicePersister tests.
   the real guarded migrator against the stub, transcript above in the
   P1b pattern). All suites green locally (572 tests) and in CI.
 
+## P2b - data safety and consent follow-ups (the review of P2)
+
+- **PostgreSQL major-version safety.** The cluster's own `PG_VERSION` is
+  the recorded truth of its major, and every later resolution is bound
+  to it: the pin is intersected into the accepted range before any
+  origin (policy pin, user path, managed store, discovery) is
+  consulted, so a PostgreSQL 18 appearing on a machine can never take
+  over an existing 17 cluster, and a machine-policy pin onto another
+  major is refused with an explanation instead of breaking the data.
+  The shipped manifest pins `>=17.0 <18` (the catalog ships 17.12),
+  and an open-ended range for a stateful (`service`-kind) requirement
+  is now a manifest error at build time - caught by parse-time
+  validation and by a test that loads the very embedded manifest the
+  build ships. The provisioner is the hard gate: it runs
+  `postgres --version` (the authoritative version of the binaries on
+  disk, not a recorded label) and refuses - with a plain message
+  naming the three ways out - when the binary major differs from the
+  cluster's, when a brand-new cluster would leave the accepted range,
+  or when the server binary cannot run at all. An existing data
+  directory is never re-initialized and never deleted.
+- **The explicit database upgrade flow.** `EnJiin database
+  upgrade-plan` prints the verified, reversible steps (stop, back up
+  the whole data directory, initialize the new cluster, dump/restore,
+  verify the table counts, swap by rename, keep the backup and the old
+  data); `EnJiin database upgrade --confirm --target-dir <bin>`
+  executes them. A failure at any step leaves the original cluster
+  untouched, and PostgreSQL data never moves to an older major. The
+  real 16 -> 17 upgrade runs in the real-postgres workflow (below).
+- **Standing consent (ADR 0013).** The wizard records one consent per
+  ticked download row - the component id, the major version and the
+  exact approved size - into the settings file. A later launch may
+  download that component without asking only when it is the same id,
+  the same major and no more bytes, always with visible progress
+  (startup log, diagnose output) - anything else (a new component, a
+  different major, a larger download, or a policy of "ask") reports
+  the component unusable with a message that names the size, and the
+  wizard's Components step reopens through the recovery flow. The
+  machine policy can force allow / ask / deny
+  (`componentDownloadPolicy` in policy.json). Explicit requests - the
+  wizard's ticked boxes, `components install`, `--first-run
+  --accept-defaults` - are consent by themselves and are never
+  blocked.
+- **Windows C++ runtime (ADR 0014).** Verified in the vendor's own
+  materials: the EDB PostgreSQL binaries are built with the MSVC v143
+  toolset and require the Microsoft Visual C++ 2015-2022 x64
+  Redistributable. The framework-dependent Windows installer now
+  declares `vcredist143-x64` as a Velopack framework prerequisite
+  (Setup installs it when missing), the wizard's Components page
+  detects it (the registry key the redistributable writes, then a
+  load probe of vcruntime140.dll / vcruntime140_1.dll) and shows an
+  actionable message with the official Microsoft download
+  (https://aka.ms/vs/17/release/vc_redist.x64.exe) before any
+  download is offered, and the provisioner's version probe names the
+  missing runtime on a clean machine.
+- **Real PostgreSQL in CI.** The new `real-postgres` workflow runs
+  weekly, on demand and from every release dry run: the EF migrations
+  against a real PostgreSQL 17 service container (from empty, the
+  repeat no-op, the guarded migrator's pg_dump backup and
+  newer-schema refusal, repository round trips), the managed
+  provisioner lifecycle against the real binaries (apt 16/17 on
+  Linux, the real EDB 17.12 archive downloaded and hash-verified
+  against the built catalog on Windows, the same archive under
+  Rosetta 2 on the arm64 macOS runner - which also answers the
+  Apple-silicon question with CI evidence), and the real 16 -> 17
+  upgrade flow. The per-push CI stays fast: the six real-server tests
+  report as skipped when the environment names no server.
+- **e2e scenario 8 (new, all three OSes): an update that needs a
+  newer component downloads it under the standing consent the first
+  run recorded.** A 0.3.0 build whose manifest requires >=17.14 <18
+  updates the app of scenario 6; the update itself fetches no
+  components, and the next launch (`diagnose` walks exactly the
+  startup reconciliation, the automatic path) downloads exactly the
+  newer stub - visibly, with progress lines - keeping the previous
+  version. The stub archives are padded to one fixed byte size so the
+  proof cannot depend on compression luck.
+- Tests added: 7 major-binding resolver tests, 3 manifest-validation
+  tests, the shipped-manifest test (the embedded manifest parses and
+  its service range is closed), 11 consent-policy tests, 6 consent
+  integration tests (standing consent downloads with progress, no
+  consent refuses, larger/other-major/policy-ask/policy-deny), 6
+  provisioner guard tests (major mismatch, new-cluster range, probe
+  failure, in-range init), 8 upgrade-flow tests (plan validation,
+  refusals, backup/swap/keep, failed-verification rollback), 6 VC++
+  runtime detection tests, 2 wizard consent-recording tests, and the
+  6 real-server tests. All suites green locally (621 tests, 6
+  real-server ones skipped without a server) and in CI.
+
 ## Decisions this far (owner can override)
 
 - ADR 0012: `--first-run --accept-defaults` runs the wizard's own view
@@ -216,6 +303,17 @@ and the DatabaseChoicePersister tests.
   exits (0 set up or already set up, 1 failed); the GUI never silently
   applies defaults. The alternative was a separate provisioner command
   or a stdin prompt protocol.
+- ADR 0013: standing consent for component downloads - the wizard
+  records (id, major, exact size) per ticked row; automatic downloads
+  only same id, same major, no more bytes, always with visible
+  progress; anything else reopens the wizard's Components step; policy
+  can force allow / ask / deny.
+- ADR 0014: PostgreSQL major-version safety - the cluster's PG_VERSION
+  pins every resolution; the manifest range is closed (an open-ended
+  service range is a build error); the provisioner probes the binaries
+  and refuses mismatches; the upgrade to a newer major is an explicit,
+  reversible flow; the Windows VC++ redistributable is an installer
+  prerequisite, detected in the wizard and named by the provisioner.
 
 ## Next in this branch
 

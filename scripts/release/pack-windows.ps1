@@ -2,13 +2,17 @@
 # Usage:
 #   powershell -File scripts/release/pack-windows.ps1 -Version 0.2.1 `
 #       -Channel win -PackDir publish/win-x64 -OutputDir releases `
-#       -Icon assets/enjiin-icon.ico [-Msi] [-Framework net10.0-x64-runtime] `
+#       -Icon assets/enjiin-icon.ico [-Msi] `
+#       [-Framework "net10.0-x64-runtime,vcredist143-x64"] `
 #       [-ReleaseNotes notes.md] [-SignArgs "from secret"]
 #
 # The framework-dependent package MUST pass -Framework (the installer
 # then accepts an installed .NET 10 runtime and installs one only if
 # missing); the self-contained package MUST NOT (ADR 0008: the variants
-# are never combined). The same script runs in CI and locally.
+# are never combined). The framework-dependent list also names the
+# Visual C++ 2022 Redistributable for x64 (vcredist143-x64), which the
+# EDB PostgreSQL binaries - provisioned as a component - need on a clean
+# machine. The same script runs in CI and locally.
 param(
     [Parameter(Mandatory = $true)]
     [string]$Version,

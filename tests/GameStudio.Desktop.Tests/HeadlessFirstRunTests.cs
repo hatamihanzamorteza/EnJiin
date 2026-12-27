@@ -268,7 +268,7 @@ public sealed class HeadlessFirstRunTests : IDisposable
 
         public int Planned { get; private set; }
 
-        public Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(DatabaseMode databaseMode, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(DatabaseMode databaseMode, CancellationToken cancellationToken, ComponentReconcileOptions? options = null)
         {
             return Task.FromResult<IReadOnlyList<ComponentStatus>>([]);
         }

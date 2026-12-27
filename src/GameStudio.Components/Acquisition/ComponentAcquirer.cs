@@ -135,12 +135,14 @@ public sealed class ComponentAcquirer
     /// <param name="version">The exact version to install.</param>
     /// <param name="artefact">The platform artefact to download.</param>
     /// <param name="cancellationToken">Cancels the whole install.</param>
+    /// <param name="progress">Receives the bytes received so far while the download runs; null for silent installs.</param>
     /// <returns>The install outcome.</returns>
     public async Task<InstallResult> InstallAsync(
         ComponentId id,
         ComponentVersion version,
         CatalogArtefact artefact,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<long>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(artefact);
 
@@ -171,7 +173,7 @@ public sealed class ComponentAcquirer
         var stagingDirectory = _store.GetStagingDirectory(id, version);
         var partPath = Path.Combine(stagingDirectory, PartFileName);
 
-        var download = await DownloadWithFailoverAndHashResultAsync(artefact, partPath, cancellationToken);
+        var download = await DownloadWithFailoverAndHashResultAsync(artefact, partPath, cancellationToken, progress);
         if (download.Outcome != InstallOutcome.Installed)
         {
             return download;
@@ -275,11 +277,12 @@ public sealed class ComponentAcquirer
     private async Task<InstallResult> DownloadWithFailoverAndHashResultAsync(
         CatalogArtefact artefact,
         string partPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<long>? progress = null)
     {
         try
         {
-            return await DownloadWithFailoverAsync(artefact, partPath, cancellationToken);
+            return await DownloadWithFailoverAsync(artefact, partPath, cancellationToken, progress);
         }
         catch (HashMismatchException ex)
         {
@@ -292,7 +295,8 @@ public sealed class ComponentAcquirer
     private async Task<InstallResult> DownloadWithFailoverAsync(
         CatalogArtefact artefact,
         string partPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<long>? progress = null)
     {
         var urls = new List<string>();
         if (!string.IsNullOrWhiteSpace(_options.MirrorOverride))
@@ -317,7 +321,7 @@ public sealed class ComponentAcquirer
 
                 try
                 {
-                    await DownloadOnceAsync(artefact, url, partPath, cancellationToken);
+                    await DownloadOnceAsync(artefact, url, partPath, cancellationToken, progress);
                     return InstallResult.Success(partPath);
                 }
                 catch (Exception ex) when (ex is HttpRequestException or IOException or TimeoutException)
@@ -337,9 +341,11 @@ public sealed class ComponentAcquirer
         CatalogArtefact artefact,
         string url,
         string partPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<long>? progress = null)
     {
         var offset = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
+        progress?.Report(offset);
 
         using var openTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var openTask = _transport.TryOpenAsync(url, offset, openTimeout.Token);
@@ -362,7 +368,7 @@ public sealed class ComponentAcquirer
         {
             partFile.Seek(response.Resumed ? offset : 0, SeekOrigin.Begin);
 
-            await CopyWithStallWatchdogAsync(artefact, url, response.Stream, partFile, cancellationToken);
+            await CopyWithStallWatchdogAsync(artefact, url, response.Stream, partFile, cancellationToken, progress, offset);
 
             await partFile.FlushAsync(cancellationToken);
             finalLength = partFile.Length;
@@ -398,8 +404,11 @@ public sealed class ComponentAcquirer
         string url,
         Stream source,
         FileStream partFile,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<long>? progress = null,
+        long startOffset = 0)
     {
+        long transferred = startOffset;
         var stallWatch = Stopwatch.StartNew();
 
         using var stallCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -437,6 +446,8 @@ public sealed class ComponentAcquirer
 
             await partFile.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
             stallWatch.Restart();
+            transferred += read;
+            progress?.Report(transferred);
 
             if (partFile.Length > artefact.Size)
             {

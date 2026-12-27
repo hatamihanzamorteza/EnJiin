@@ -142,6 +142,11 @@ public sealed class RequirementsManifest
     /// <returns>The manifest.</returns>
     public static RequirementsManifest Create(params ComponentRequirement[] requirements)
     {
+        foreach (var requirement in requirements)
+        {
+            ValidateStatefulRange(requirement);
+        }
+
         return new RequirementsManifest(CurrentSchemaVersion, requirements);
     }
 
@@ -232,19 +237,47 @@ public sealed class RequirementsManifest
             }
 
             var condition = ParseCondition(id, requirement.Condition);
-
-            requirements.Add(new ComponentRequirement(
+            var detect = ParseDetect(id, requirement.Detect);
+            var healthCheck = ParseHealthCheck(id, requirement.HealthCheck);
+            var parsed = new ComponentRequirement(
                 id,
                 kind,
                 range,
                 requirement.Required,
                 requirement.Description ?? string.Empty,
                 condition,
-                ParseDetect(id, requirement.Detect),
-                ParseHealthCheck(id, requirement.HealthCheck)));
+                detect,
+                healthCheck);
+
+            ValidateStatefulRange(parsed);
+            requirements.Add(parsed);
         }
 
         return new RequirementsManifest(dto.SchemaVersion, requirements);
+    }
+
+    /// <summary>
+    /// A stateful component (kind <c>service</c>, for example a database
+    /// engine) keeps data on disk that only opens with the major version
+    /// that created it. An open-ended range would let a newer major
+    /// silently take over an existing data directory, so such a
+    /// requirement must pin its major with an upper bound
+    /// (<c>&gt;=17.0 &lt;18</c>). This is a manifest error at build
+    /// time, not a surprise at first launch on a user machine.
+    /// </summary>
+    /// <param name="requirement">The requirement to check.</param>
+    /// <exception cref="InvalidManifestException">The requirement is stateful and its range has no upper bound.</exception>
+    private static void ValidateStatefulRange(ComponentRequirement requirement)
+    {
+        if (requirement.Kind == ComponentKind.Service
+            && requirement.Range.Exact is null
+            && requirement.Range.Maximum is null)
+        {
+            throw new InvalidManifestException(
+                $"Requirement '{requirement.Id}' is a service component, whose data only opens with the major " +
+                $"version that created it, but its range '{requirement.Range}' has no upper bound. Pin the major, " +
+                "for example '>=17.0 <18', so a newer major can never take over an existing data directory.");
+        }
     }
 
     /// <summary>

@@ -25,7 +25,8 @@ public enum ComponentOrigin
 /// <param name="Id">The component identifier.</param>
 /// <param name="Root">The install root directory.</param>
 /// <param name="BinDirectory">The directory containing the executables.</param>
-public sealed record ComponentLocation(string Id, string Root, string BinDirectory);
+/// <param name="Version">The resolved version, when known; stateful consumers use it to check the major before touching a data directory.</param>
+public sealed record ComponentLocation(string Id, string Root, string BinDirectory, string? Version = null);
 
 /// <summary>
 /// The state of one required component after reconciliation.
@@ -105,6 +106,31 @@ public interface IComponentLocator
 }
 
 /// <summary>
+/// Live progress of one component download, reported while bytes flow
+/// so startup and the wizard can show it (ADR: standing consent requires
+/// visible progress).
+/// </summary>
+/// <param name="Id">The component identifier.</param>
+/// <param name="Version">The version being downloaded.</param>
+/// <param name="BytesTransferred">The bytes received so far.</param>
+/// <param name="TotalBytes">The catalog size of the download.</param>
+public sealed record ComponentDownloadProgress(string Id, string Version, long BytesTransferred, long TotalBytes);
+
+/// <summary>
+/// Options for a reconciliation run. The default is the automatic path
+/// every startup takes: downloads run only under standing consent. A
+/// caller that the user explicitly asked for the download - the setup
+/// wizard's ticked boxes, <c>components install</c>, the unattended
+/// first run - passes <see cref="DownloadExplicitlyRequested"/> so the
+/// explicit request itself is the consent.
+/// </summary>
+/// <param name="DownloadExplicitlyRequested">True when the user directly asked for these downloads.</param>
+/// <param name="Progress">Receives live download progress; null logs nothing extra.</param>
+public sealed record ComponentReconcileOptions(
+    bool DownloadExplicitlyRequested = false,
+    IProgress<ComponentDownloadProgress>? Progress = null);
+
+/// <summary>
 /// Reconciles the components the application requires with what is on the
 /// machine: resolve what is present (policy pin, user path, managed store,
 /// system discovery), acquire what is missing, verify health, and collect
@@ -117,12 +143,17 @@ public interface IComponentService
     /// Runs the full reconciliation for this build's requirements that
     /// apply to the selected database mode. Requirements conditioned on
     /// the managed database are skipped entirely in external mode, so an
-    /// external server starts with zero components.
+    /// external server starts with zero components. Downloads that were
+    /// not explicitly requested run only under standing consent.
     /// </summary>
     /// <param name="databaseMode">The database configuration selected in settings or policy.</param>
     /// <param name="cancellationToken">Cancels the reconciliation.</param>
+    /// <param name="options">Whether the downloads were explicitly requested, and where progress is reported.</param>
     /// <returns>The status of every applicable required component.</returns>
-    Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(DatabaseMode databaseMode, CancellationToken cancellationToken);
+    Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(
+        DatabaseMode databaseMode,
+        CancellationToken cancellationToken,
+        ComponentReconcileOptions? options = null);
 
     /// <summary>
     /// Resolves what each required component would need - found

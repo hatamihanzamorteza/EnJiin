@@ -48,6 +48,7 @@ public static class CliProgram
         {
             "components" => HandleComponents(args[1..]),
             "update" => HandleUpdate(args[1..]),
+            "database" => HandleDatabase(args[1..]),
             "diagnose" => Diagnose(),
             _ => null,
         };
@@ -128,7 +129,14 @@ public static class CliProgram
         using var services = BuildServices();
         var settings = LoadSettings();
         Console.WriteLine($"Reconciling components for the {settings.Settings.DatabaseMode.ToString().ToLowerInvariant()} database mode...");
-        var statuses = services.Service.ReconcileAsync(settings.Settings.DatabaseMode, CancellationToken.None).GetAwaiter().GetResult();
+
+        // The command itself is the consent: the user typed it. The
+        // standing-consent gate applies only to downloads nobody asked
+        // for (startup reconciliation, diagnose).
+        var options = new ComponentReconcileOptions(DownloadExplicitlyRequested: true);
+        var statuses = services.Service
+            .ReconcileAsync(settings.Settings.DatabaseMode, CancellationToken.None, options)
+            .GetAwaiter().GetResult();
 
         var failed = false;
         foreach (var status in statuses)
@@ -194,7 +202,18 @@ public static class CliProgram
         Console.WriteLine();
 
         using var services = BuildServices();
-        var statuses = services.Service.ReconcileAsync(settings.Settings.DatabaseMode, CancellationToken.None).GetAwaiter().GetResult();
+
+        // The diagnostic command reports exactly what a startup would do
+        // - including the standing-consent download rules - without asking
+        // for anything itself, and shows the progress of any download it
+        // performs, like a startup would.
+        var progress = new Progress<ComponentDownloadProgress>(p =>
+            Console.WriteLine($"  downloading {p.Id} {p.Version}: {p.BytesTransferred / 1_000_000.0:0.#} MB of {p.TotalBytes / 1_000_000.0:0.#} MB"));
+        var statuses = services.Service.ReconcileAsync(
+                settings.Settings.DatabaseMode,
+                CancellationToken.None,
+                new ComponentReconcileOptions(Progress: progress))
+            .GetAwaiter().GetResult();
         foreach (var status in statuses)
         {
             Console.WriteLine(
@@ -227,8 +246,139 @@ public static class CliProgram
     private static int Unknown(string command)
     {
         Console.Error.WriteLine($"Unknown command '{command}'.");
-        Console.Error.WriteLine("Usage: EnJiin <components|update|diagnose> [...]");
+        Console.Error.WriteLine("Usage: EnJiin <components|update|database|diagnose> [...]");
         return 2;
+    }
+
+    /// <summary>
+    /// Handles <c>EnJiin database upgrade-plan</c> and
+    /// <c>EnJiin database upgrade --confirm</c>: the explicit, verified,
+    /// reversible flow that moves the managed cluster's data to a newer
+    /// PostgreSQL major. <c>upgrade-plan</c> is a dry run; it prints the
+    /// exact steps and changes nothing.
+    /// </summary>
+    /// <param name="args">The arguments after <c>database</c>.</param>
+    /// <returns>The exit code.</returns>
+    private static int? HandleDatabase(string[] args)
+    {
+        if (args.Length == 0 || args[0].ToLowerInvariant() is not ("upgrade-plan" or "upgrade"))
+        {
+            DatabaseUsage();
+            return 2;
+        }
+
+        var execute = args[0].ToLowerInvariant() == "upgrade";
+        var sourceDirectory = ParseOption(args, "--source-dir");
+        var targetDirectory = ParseOption(args, "--target-dir");
+        var confirmed = args.Contains("--confirm", StringComparer.OrdinalIgnoreCase);
+
+        if (targetDirectory is null)
+        {
+            Console.Error.WriteLine("The upgrade needs --target-dir: the bin directory of the newer PostgreSQL.");
+            DatabaseUsage();
+            return 2;
+        }
+
+        var settings = LoadSettings();
+
+        // The current major's binaries come from the same pinned
+        // resolution the app uses; when they are gone (the situation the
+        // upgrade fixes), the user names them with --source-dir.
+        if (sourceDirectory is null)
+        {
+            using var services = BuildServices();
+            sourceDirectory = services.Service.Locate(ComponentServiceBuilder.DatabaseComponentId)?.BinDirectory;
+        }
+        if (sourceDirectory is null)
+        {
+            Console.Error.WriteLine(
+                $"No PostgreSQL of the cluster's major version is installed any more; pass --source-dir with the " +
+                "bin directory of the major the data was created with.");
+            return 1;
+        }
+
+        if (execute && !confirmed)
+        {
+            Console.Error.WriteLine("Refusing to run the upgrade without --confirm; printing the plan instead.");
+            execute = false;
+        }
+
+        var flow = new GameStudio.Infrastructure.Database.ClusterUpgradeFlow(
+            new GameStudio.Platform.Processes.SystemProcessRunner(),
+            new GameStudio.Infrastructure.FileSecretStore(settings.StateRoot));
+
+        try
+        {
+            var plan = flow.PlanAsync(
+                    settings.StateRoot,
+                    targetDirectory,
+                    sourceDirectory,
+                    TimeProvider.System,
+                    CancellationToken.None)
+                .GetAwaiter().GetResult();
+
+            Console.WriteLine($"Moving the managed database from PostgreSQL {plan.SourceMajor} to {plan.TargetMajor}.");
+            Console.WriteLine();
+            foreach (var step in plan.Steps)
+            {
+                Console.WriteLine(step);
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("Commands:");
+            foreach (var command in plan.Commands)
+            {
+                Console.WriteLine("  " + command);
+            }
+
+            if (!execute)
+            {
+                Console.WriteLine();
+                Console.WriteLine("This is a dry run: nothing was changed. Run 'EnJiin database upgrade --confirm' to execute.");
+                return 0;
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("Upgrading; this can take a while...");
+            var (backup, oldData) = flow.ExecuteAsync(plan, CancellationToken.None).GetAwaiter().GetResult();
+            Console.WriteLine($"Done. The data now runs PostgreSQL {plan.TargetMajor}.");
+            Console.WriteLine($"The backup is at '{backup}' and the replaced data at '{oldData}'; both stay until you delete them.");
+            return 0;
+        }
+        catch (GameStudio.Application.ProvisioningException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// Reads the value of a <c>--option value</c> pair.
+    /// </summary>
+    /// <param name="args">The full argument list.</param>
+    /// <param name="name">The option name.</param>
+    /// <returns>The value, or null when the option is absent.</returns>
+    private static string? ParseOption(string[] args, string name)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
+            {
+                return args[i + 1];
+            }
+        }
+
+        return null;
+    }
+
+    private static void DatabaseUsage()
+    {
+        Console.Error.WriteLine("Usage: EnJiin database <upgrade-plan|upgrade> --target-dir <bin directory> [--source-dir <bin directory>] [--confirm]");
+        Console.Error.WriteLine("Options:");
+        Console.Error.WriteLine("  --target-dir   The bin directory of the newer PostgreSQL the data moves to");
+        Console.Error.WriteLine("  --source-dir   The bin directory of the major the data was created with; default: the resolved one");
+        Console.Error.WriteLine("  --confirm      database upgrade: actually run it; without it the plan is printed only");
+        Console.Error.WriteLine("Exit codes: 0 done, 1 failed, 2 usage");
     }
 
     private static int? HandleUpdate(string[] args)
@@ -333,9 +483,10 @@ public static class CliProgram
 
         // The same component service the startup pipeline builds: the
         // embedded manifest, the policy's catalog source and trust root,
-        // the same path merging - so the CLI's view of the machine can
-        // never disagree with the GUI's.
-        var service = ComponentServiceBuilder.Build(settings.ComponentsRoot, settings.Settings, policy);
+        // the same path merging, the same standing consents and the same
+        // cluster-major pin - so the CLI's view of the machine can never
+        // disagree with the GUI's.
+        var service = ComponentServiceBuilder.Build(settings.ComponentsRoot, settings.Settings, policy, settings.StateRoot);
 
         return new CliServices(service) { StateRoot = settings.StateRoot };
     }
@@ -386,7 +537,7 @@ public static class CliProgram
         string StateRoot,
         string ComponentsRoot);
 
-    private sealed record CliServices(IComponentService Service) : IDisposable
+    private sealed record CliServices(GameStudio.Infrastructure.Components.ComponentService Service) : IDisposable
     {
         public string StateRoot { get; init; } = string.Empty;
 

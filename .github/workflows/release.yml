@@ -141,6 +141,15 @@ jobs:
             exit 1
           fi
 
+  # The real-server proofs run in every release dry run and release:
+  # the EF migrations against a real PostgreSQL 17 container, the
+  # managed provisioner against the real EDB archive on Windows, and
+  # the same archive under Rosetta on macOS.
+  real-postgres:
+    name: real PostgreSQL proofs
+    needs: [gates]
+    uses: ./.github/workflows/real-postgres.yml
+
   pack-windows:
     name: pack windows
     runs-on: windows-latest
@@ -222,7 +231,7 @@ jobs:
           -p:MinVerVersionOverride=$env:VERSION
           -o publish/win-arm64
 
-      - name: Pack win (framework-dependent with .NET 10 prerequisite, Setup + MSI)
+      - name: Pack win (framework-dependent with .NET 10 and VC++ prerequisites, Setup + MSI)
         shell: pwsh
         run: >
           powershell -File scripts/release/pack-windows.ps1
@@ -230,7 +239,7 @@ jobs:
           -Channel "win$env:CHANNEL_SUFFIX"
           -PackDir publish/win-x64
           -OutputDir releases
-          -Framework "net10.0-x64-runtime"
+          -Framework "net10.0-x64-runtime,vcredist143-x64"
           -Msi
           -ReleaseNotes release-notes.md
           -SignArgs "${{ secrets.VPK_SIGN_ARGS }}"

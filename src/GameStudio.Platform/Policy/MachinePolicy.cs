@@ -25,6 +25,7 @@ namespace GameStudio.Platform.Policy;
 /// <param name="PinnedComponents">Maps a component id to an exact required version.</param>
 /// <param name="ComponentPaths">Maps a component id to a directory to use instead of discovery, outranking the user's settings.</param>
 /// <param name="CatalogPublicKey">Overrides the embedded catalog verification public key (64 hex characters), so IT can pin a different trust root; never settable by a user-level environment variable in release builds.</param>
+/// <param name="ComponentDownloadPolicy">Forces the component download behaviour: "allow" (never ask), "ask" (always ask) or "deny" (never download); unset means the user's standing consents decide.</param>
 public sealed record MachinePolicy(
     int? SchemaVersion,
     string? UpdateMode,
@@ -39,7 +40,8 @@ public sealed record MachinePolicy(
     IReadOnlyDictionary<string, string>? PinnedComponents,
     string? ComponentCatalogUrl = null,
     IReadOnlyDictionary<string, string>? ComponentPaths = null,
-    string? CatalogPublicKey = null)
+    string? CatalogPublicKey = null,
+    string? ComponentDownloadPolicy = null)
 {
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -47,6 +49,18 @@ public sealed record MachinePolicy(
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
     };
+
+    /// <summary>
+    /// The policy's forced component download behaviour normalized to a
+    /// lower-case word, or null when the policy does not force one.
+    /// </summary>
+    /// <returns>"allow", "ask", "deny", or null.</returns>
+    public string? NormalizedComponentDownloadPolicy()
+    {
+        return string.IsNullOrWhiteSpace(ComponentDownloadPolicy)
+            ? null
+            : ComponentDownloadPolicy.Trim().ToLowerInvariant();
+    }
 
     /// <summary>Gets a policy with no values set; it overrides nothing.</summary>
     public static MachinePolicy None { get; } = new(

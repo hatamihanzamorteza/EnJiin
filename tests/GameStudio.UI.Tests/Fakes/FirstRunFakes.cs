@@ -175,7 +175,10 @@ internal sealed class FakeComponentService : IComponentService
     public List<DatabaseMode> PlannedModes { get; } = [];
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(DatabaseMode databaseMode, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(
+        DatabaseMode databaseMode,
+        CancellationToken cancellationToken,
+        ComponentReconcileOptions? options = null)
     {
         return Task.FromResult<IReadOnlyList<ComponentStatus>>([]);
     }

@@ -91,6 +91,22 @@ new_stub_postgres() {
     rm -f "${output}/pgsql/bin/"*.pdb
     chmod +x "${output}/pgsql/bin/"*
     ( cd "$output" && zip -qr "${WORK_DIR}/feed/stub-postgres-${version}-linux-x64.zip" pgsql )
+    pad_stub_zip "${WORK_DIR}/feed/stub-postgres-${version}-linux-x64.zip"
+}
+
+pad_stub_zip() {
+    # Every stub version's artefact is padded to one fixed byte size: the
+    # standing consent records the size the user approved, and a newer
+    # minor must not exceed it.
+    local zip_path="$1"
+    if [ -z "${STUB_ZIP_BYTES:-}" ]; then
+        local natural
+        natural=$(stat -c %s "$zip_path")
+        STUB_ZIP_BYTES=$(( (natural + 65535) / 65536 * 65536 ))
+        say "stub archives padded to ${STUB_ZIP_BYTES} bytes"
+    fi
+    python3 "${REPO_ROOT}/scripts/e2e/pad-zip.py" "$zip_path" "$STUB_ZIP_BYTES" \
+        || die "the stub archive $zip_path could not be padded"
 }
 
 new_sources_file() {
@@ -217,7 +233,10 @@ publish_app() {
     # restored afterwards).
     sed -i 's/"executableName": "postgres"/"executableName": "enjiin-stub-postgres"/g' "$manifest"
     if [ -n "$newer_manifest" ]; then
-        sed -i 's/"range": ">=16.4"/"range": ">=17.13"/' "$manifest"
+        # This build requires a component minor newer than the base
+        # manifest's, still on the same major (a stateful component never
+        # changes major through a range).
+        sed -i "s/\"range\": \">=17.0 <18\"/\"range\": \">=${newer_manifest} <18\"/" "$manifest"
     fi
     if ! dotnet publish "${REPO_ROOT}/src/GameStudio.Desktop/GameStudio.Desktop.csproj" \
         -c Release -r linux-x64 --self-contained true \
@@ -372,7 +391,7 @@ say 'scenario 2 passed: 0.1.0 -> 0.1.1, components and workspace untouched'
 # ----------------------------------------------------------------------
 new_stub_postgres 17.13.0 "${WORK_DIR}/stub-postgres-17.13.0"
 new_catalog 17.12.0 17.13.0
-publish_app 0.2.0 newer
+publish_app 0.2.0 17.13
 mark3=$(feed_mark)
 run_app --appimage-extract-and-run update apply --no-restart
 wait_app_version 0.2.0
@@ -487,6 +506,37 @@ assert_feed_since "$mark6b" 'stub-postgres' 0 'the second unattended run downloa
 say 'scenario 6 passed: the unattended first run provisioned, recorded consent and no-opped the second time'
 
 # ----------------------------------------------------------------------
+# Scenario 8: an update that needs a newer component downloads it under
+# the standing consent the first run recorded - no asking again, because
+# it is the same major and no more bytes.
+# ----------------------------------------------------------------------
+new_stub_postgres 17.14.0 "${WORK_DIR}/stub-postgres-17.14.0"
+new_catalog 17.12.0 17.13.0 17.14.0
+publish_app 0.3.0 17.14
+mark8=$(feed_mark)
+ALLOWED_EXIT=3 run_app --appimage-extract-and-run update check
+run_app --appimage-extract-and-run update download
+run_app --appimage-extract-and-run update apply --no-restart
+wait_app_version 0.3.0
+
+# The update itself downloaded no components.
+assert_feed_since "$mark8" 'stub-postgres' 0 'the app update must not fetch components'
+
+# The next launch (the diagnose command walks exactly the startup
+# reconciliation, the automatic path) needs PostgreSQL >=17.14 and
+# downloads it under the standing consent - visibly, and nothing else.
+run_app --appimage-extract-and-run diagnose
+grep -q '17.14.0 via Managed' "${WORK_DIR}/last-output.txt" \
+    || die 'the newer component did not download under standing consent'
+grep -q 'downloading postgresql 17.14.0' "${WORK_DIR}/last-output.txt" \
+    || die 'the standing-consent download was not visible in the output'
+assert_feed_since "$mark8" 'stub-postgres-17.14.0' 1 'exactly one newer-component download under standing consent'
+assert_feed_since "$mark8" 'stub-postgres' 1 'nothing else was downloaded'
+[ -d "${WORK_DIR}/components-c/postgresql/17.13.0" ] \
+    || die 'the previous component version was removed'
+say 'scenario 8 passed: the update that needed a newer component downloaded it under standing consent'
+
+# ----------------------------------------------------------------------
 # Scenario 7: removing the application keeps everything the user owns
 # (deleting the AppImage is the Linux uninstall).
 # ----------------------------------------------------------------------
@@ -500,4 +550,4 @@ assert_same_tree "$before_removal" "${WORK_DIR}/components-a" 'the components af
     || die 'the workspace did not survive the removal'
 say 'scenario 7 passed: removing the AppImage removed the app only'
 
-say 'ALL LINUX SCENARIOS PASSED'
+say 'ALL EIGHT LINUX SCENARIOS PASSED'

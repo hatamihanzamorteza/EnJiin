@@ -359,13 +359,15 @@ public sealed class ComponentResolver
     /// <param name="requirement">The requirement from the manifest, including its detection rules.</param>
     /// <param name="policy">The machine policy.</param>
     /// <param name="userPaths">User-chosen component directories by id.</param>
+    /// <param name="requiredMajor">When set, only this major version is acceptable - used for stateful components whose data directory was created with that major. The resolver never switches a stateful component to another major.</param>
     /// <returns>The resolved component, or null when it must be acquired.</returns>
     public ResolvedComponent? Resolve(
         ComponentRequirement requirement,
         MachinePolicy policy,
-        IReadOnlyDictionary<string, string>? userPaths)
+        IReadOnlyDictionary<string, string>? userPaths,
+        int? requiredMajor = null)
     {
-        return ResolveDetailed(requirement, policy, userPaths).Component;
+        return ResolveDetailed(requirement, policy, userPaths, requiredMajor).Component;
     }
 
     /// <summary>
@@ -375,19 +377,48 @@ public sealed class ComponentResolver
     /// <param name="requirement">The requirement from the manifest, including its detection rules.</param>
     /// <param name="policy">The machine policy.</param>
     /// <param name="userPaths">User-chosen component directories by id.</param>
+    /// <param name="requiredMajor">When set, only this major version is acceptable - used for stateful components whose data directory was created with that major. The resolver never switches a stateful component to another major.</param>
     /// <returns>The resolution: the component, or the search report.</returns>
     public ComponentResolution ResolveDetailed(
         ComponentRequirement requirement,
         MachinePolicy policy,
-        IReadOnlyDictionary<string, string>? userPaths)
+        IReadOnlyDictionary<string, string>? userPaths,
+        int? requiredMajor = null)
     {
         ArgumentNullException.ThrowIfNull(requirement);
+
+        // A major pin narrows the accepted range to that major before any
+        // origin is consulted, so the pin, the user path, the managed
+        // store and discovery can never disagree about which major is
+        // acceptable (ADR: major-version safety for stateful components).
+        var effectiveRange = requirement.Range;
+        if (requiredMajor is { } major)
+        {
+            effectiveRange = requirement.Range.IntersectWith(VersionRange.ForMajor(major));
+            if (effectiveRange is null)
+            {
+                return new ComponentResolution(null, MajorOutsideRequirement(requirement, major));
+            }
+        }
 
         // 1. Machine policy pin: the exact version an administrator chose.
         if (policy.PinnedComponents is { } pins
             && pins.TryGetValue(requirement.Id.Value, out var pinnedText)
             && ComponentVersion.TryParse(pinnedText, out var pinnedVersion))
         {
+            if (requiredMajor is { } pinnedMajor && pinnedVersion.Major != pinnedMajor)
+            {
+                // A pin onto another major would hand a stateful component
+                // binaries that cannot open its data directory; the
+                // administrator must fix the policy instead.
+                return new ComponentResolution(
+                    null,
+                    $"machine policy pins {requirement.Id} to exactly {pinnedVersion}, but the local data " +
+                    $"directory belongs to major {pinnedMajor}. EnJiin does not switch major versions " +
+                    "automatically. Pin a " + pinnedMajor + ".x version instead, or run the database upgrade " +
+                    "flow to move the data to " + pinnedVersion.Major + " first.");
+            }
+
             var pinned = ResolveExact(requirement, pinnedVersion);
             if (pinned is not null)
             {
@@ -410,7 +441,7 @@ public sealed class ComponentResolver
             && !string.IsNullOrWhiteSpace(userPath))
         {
             var probeLog = new List<string>();
-            var external = ResolveExternal(requirement, userPath, probeLog);
+            var external = ResolveExternal(requirement, userPath, probeLog, effectiveRange);
             if (external is not null)
             {
                 return new ComponentResolution(external, null);
@@ -422,13 +453,16 @@ public sealed class ComponentResolver
                 $"the configured directory '{userPath}' contains no usable {requirement.Id}: " +
                 (looked.Length == 0
                     ? "the directory does not exist."
-                    : $"probed {looked}."));
+                    : $"probed {looked}.")
+                + (requiredMajor is { } userMajor
+                    ? $" Only major {userMajor} is acceptable, because the local data directory belongs to that major."
+                    : string.Empty));
         }
 
         // 3. Managed store: the newest installed version in range.
         foreach (var stored in _store.FindAll(requirement.Id))
         {
-            if (requirement.Range.IsSatisfiedBy(stored.Version)
+            if (effectiveRange.IsSatisfiedBy(stored.Version)
                 && Directory.Exists(_store.GetInstallDirectory(requirement.Id, stored.Version)))
             {
                 return new ComponentResolution(FromStore(requirement.Id, stored, "Managed store, installed {0:yyyy-MM-dd}."), null);
@@ -437,18 +471,36 @@ public sealed class ComponentResolver
 
         // 4. System discovery.
         var report = new List<string>();
-        var discovered = ResolveExternal(requirement, null, report);
+        var discovered = ResolveExternal(requirement, null, report, effectiveRange);
         if (discovered is not null)
         {
             return new ComponentResolution(discovered, null);
         }
 
         var searched = string.Join("; ", report);
+        var suffix = requiredMajor is { } discoveredMajor
+            ? $" Only major {discoveredMajor} is acceptable, because the local data directory belongs to that major."
+            : string.Empty;
         return new ComponentResolution(
             null,
             searched.Length == 0
-                ? "no detection rule exists for this operating system, so the system was not searched."
-                : $"the system search found nothing usable: {searched}.");
+                ? "no detection rule exists for this operating system, so the system was not searched." + suffix
+                : $"the system search found nothing usable: {searched}." + suffix);
+    }
+
+    /// <summary>
+    /// The plain explanation when a major pin excludes every version the
+    /// requirement itself allows - for example a build that requires
+    /// PostgreSQL 18 while the machine's cluster belongs to 17.
+    /// </summary>
+    private static string MajorOutsideRequirement(ComponentRequirement requirement, int major)
+    {
+        return
+            $"this build accepts {requirement.Id} {requirement.Range}, but the local data directory belongs to " +
+            $"major {major}. A data directory only opens with the major that created it, and EnJiin never switches " +
+            "major versions automatically: download a matching " + major +
+            ".x version, point EnJiin at one, or move the data with the database upgrade flow " +
+            "('EnJiin database upgrade-plan' prints the verified, reversible steps).";
     }
 
     /// <summary>
@@ -457,10 +509,12 @@ public sealed class ComponentResolver
     /// </summary>
     /// <param name="requirement">The requirement from the manifest.</param>
     /// <param name="catalogEntry">The matching catalog entry.</param>
+    /// <param name="requiredMajor">When set, only this major version is downloaded - a stateful component never changes major through an automatic download.</param>
     /// <returns>The version and artefact to acquire, or null when the catalog cannot satisfy the requirement.</returns>
     public static (ComponentVersion Version, CatalogArtefact Artefact)? SelectForAcquisition(
         ComponentRequirement requirement,
-        CatalogEntry catalogEntry)
+        CatalogEntry catalogEntry,
+        int? requiredMajor = null)
     {
         ArgumentNullException.ThrowIfNull(requirement);
         ArgumentNullException.ThrowIfNull(catalogEntry);
@@ -468,6 +522,11 @@ public sealed class ComponentResolver
         foreach (var version in catalogEntry.Versions.OrderByDescending(version => version.Version))
         {
             if (!requirement.Range.IsSatisfiedBy(version.Version))
+            {
+                continue;
+            }
+
+            if (requiredMajor is { } major && version.Version.Major != major)
             {
                 continue;
             }
@@ -526,7 +585,8 @@ public sealed class ComponentResolver
     private ResolvedComponent? ResolveExternal(
         ComponentRequirement requirement,
         string? customDirectory,
-        List<string>? probeLog = null)
+        List<string>? probeLog = null,
+        VersionRange? range = null)
     {
         var rule = GetDetectRule(requirement);
         if (rule is null)
@@ -534,7 +594,7 @@ public sealed class ComponentResolver
             return null;
         }
 
-        var detected = _detector.Detect(requirement.Id, rule, requirement.Range, customDirectory, probeLog);
+        var detected = _detector.Detect(requirement.Id, rule, range ?? requirement.Range, customDirectory, probeLog);
         if (detected is null)
         {
             return null;

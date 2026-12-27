@@ -50,7 +50,12 @@ public sealed class StartupFirstRunProvisioner : IFirstRunProvisioner
 
         var pipeline = new StartupPipeline(
         [
-            new ReconcileComponentsStep(_policyOverride),
+            // The wizard's ticked download boxes - or the command line's
+            // --accept-defaults - are the explicit consent to every
+            // download provisioning needs; nothing asks again.
+            new ReconcileComponentsStep(
+                _policyOverride,
+                new ComponentReconcileOptions(DownloadExplicitlyRequested: true)),
             new StartDatabaseStep(),
             new MigrateDatabaseStep(),
         ]);

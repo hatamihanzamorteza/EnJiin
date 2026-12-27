@@ -36,6 +36,8 @@ public sealed class ComponentService : IComponentService, IComponentLocator
     private readonly IProcessRunner _processRunner;
     private readonly IPathCandidateExpander? _pathCandidateExpander;
     private readonly IReadOnlyDictionary<string, string>? _userPaths;
+    private readonly IReadOnlyDictionary<string, int>? _requiredMajors;
+    private readonly ComponentConsentContext? _consent;
     private readonly AcquisitionOptions _options;
     private readonly ILogger<ComponentService>? _logger;
 
@@ -50,6 +52,8 @@ public sealed class ComponentService : IComponentService, IComponentLocator
     /// <param name="processRunner">Runs probes and health checks.</param>
     /// <param name="pathCandidateExpander">Expands detect-rule path candidates (environment variables, wildcards, registry); null uses the default without registry lookups.</param>
     /// <param name="userPaths">User-chosen component directories by id.</param>
+    /// <param name="requiredMajors">Component ids bound to one major version, because their data directory was created with that major; resolution and downloads never leave it.</param>
+    /// <param name="consent">The user's standing download consents and the policy's forced mode; downloads that were not explicitly requested run only under this.</param>
     /// <param name="options">Acquisition tunables.</param>
     /// <param name="logger">Optional logger.</param>
     public ComponentService(
@@ -61,6 +65,8 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         IProcessRunner processRunner,
         IPathCandidateExpander? pathCandidateExpander = null,
         IReadOnlyDictionary<string, string>? userPaths = null,
+        IReadOnlyDictionary<string, int>? requiredMajors = null,
+        ComponentConsentContext? consent = null,
         AcquisitionOptions? options = null,
         ILogger<ComponentService>? logger = null)
     {
@@ -72,9 +78,20 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _pathCandidateExpander = pathCandidateExpander;
         _userPaths = userPaths;
+        _requiredMajors = requiredMajors;
+        _consent = consent;
         _options = options ?? AcquisitionOptions.Default;
         _logger = logger;
     }
+
+    /// <summary>
+    /// The major version a component is bound to, when its data on this
+    /// machine belongs to that major; null when the component is not
+    /// bound.
+    /// </summary>
+    /// <param name="id">The component identifier.</param>
+    /// <returns>The bound major, or null.</returns>
+    private int? RequiredMajor(ComponentId id) => _requiredMajors?.GetValueOrDefault(id.Value);
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<ComponentPlan>> PlanAsync(DatabaseMode databaseMode, CancellationToken cancellationToken)
@@ -107,7 +124,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
                 continue;
             }
 
-            var resolution = resolver.ResolveDetailed(requirement, _policy, _userPaths);
+            var resolution = resolver.ResolveDetailed(requirement, _policy, _userPaths, RequiredMajor(requirement.Id));
             if (resolution.Component is { } resolved)
             {
                 var status = await ToStatusAsync(resolved, acquirer, requirement).ConfigureAwait(false);
@@ -163,7 +180,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
                 "The component is required by this build but is not in the catalog." + why);
         }
 
-        var selection = ComponentResolver.SelectForAcquisition(requirement, entry);
+        var selection = ComponentResolver.SelectForAcquisition(requirement, entry, RequiredMajor(requirement.Id));
         if (selection is null)
         {
             return PlannedUnavailable(requirement,
@@ -209,8 +226,12 @@ public sealed class ComponentService : IComponentService, IComponentLocator
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(DatabaseMode databaseMode, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ComponentStatus>> ReconcileAsync(
+        DatabaseMode databaseMode,
+        CancellationToken cancellationToken,
+        ComponentReconcileOptions? options = null)
     {
+        options ??= new ComponentReconcileOptions();
         var managedDatabaseSelected = databaseMode == DatabaseMode.Managed;
         var requirements = _manifest.Applicable(managedDatabaseSelected);
         var statuses = new List<ComponentStatus>(requirements.Count);
@@ -227,7 +248,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
 
         foreach (var requirement in requirements)
         {
-            var resolution = resolver.ResolveDetailed(requirement, _policy, _userPaths);
+            var resolution = resolver.ResolveDetailed(requirement, _policy, _userPaths, RequiredMajor(requirement.Id));
             var resolved = resolution.Component;
 
             if (resolved is not null)
@@ -251,7 +272,8 @@ public sealed class ComponentService : IComponentService, IComponentLocator
             }
 
             var report = resolution.Report;
-            var acquired = await AcquireAsync(acquirer, catalog, requirement, report, cancellationToken).ConfigureAwait(false);
+            var acquired = await AcquireAsync(
+                acquirer, catalog, requirement, report, cancellationToken, RequiredMajor(requirement.Id), options).ConfigureAwait(false);
             if (acquired is { IsUsable: true, Version: not null })
             {
                 referenced.Add((requirement.Id, ComponentVersion.Parse(acquired.Version)));
@@ -272,7 +294,9 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         ComponentCatalog? catalog,
         ComponentRequirement requirement,
         string? resolutionReport,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? requiredMajor,
+        ComponentReconcileOptions options)
     {
         var why = Suffix(resolutionReport);
         if (_policy.Offline == true)
@@ -292,18 +316,54 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         var entry = catalog.Find(requirement.Id);
         if (entry is null)
         {
-            return Unusable(requirement, "The component is required by this build but is not in the catalog.");
+            return Unusable(requirement, "The component is required by this build but is not in the catalog." + why);
         }
 
-        var selection = ComponentResolver.SelectForAcquisition(requirement, entry);
+        var selection = ComponentResolver.SelectForAcquisition(requirement, entry, requiredMajor);
         if (selection is null)
         {
+            var majorNote = requiredMajor is { } major
+                ? $" for major version {major} (the local data directory belongs to that major)"
+                : string.Empty;
             return Unusable(requirement,
-                $"The catalog has no version of '{requirement.Id}' matching {requirement.Range} for this platform.");
+                $"The catalog has no version of '{requirement.Id}' matching {requirement.Range}{majorNote} for this platform." + why);
         }
 
         var (version, artefact) = selection.Value;
-        var install = await acquirer.InstallAsync(requirement.Id, version, artefact, cancellationToken);
+
+        // The consent gate: a download nobody asked for runs only under
+        // standing consent (same component, same major, no more bytes than
+        // approved) or a machine policy of allow; anything else must be
+        // confirmed by the user (ADR: standing consent).
+        var (decision, reason) = ComponentConsentPolicy.Evaluate(
+            requirement.Id.Value,
+            version.Major,
+            artefact.Size,
+            _consent,
+            options.DownloadExplicitlyRequested);
+        if (decision == ComponentDownloadDecision.Deny)
+        {
+            return Unusable(requirement, reason + why);
+        }
+
+        if (decision == ComponentDownloadDecision.AskUser)
+        {
+            return Unusable(requirement,
+                reason + " The setup wizard's Components page shows the exact download size." + why);
+        }
+
+        if (!options.DownloadExplicitlyRequested)
+        {
+            _logger?.LogInformation(
+                "Downloading '{Id}' {Version} ({SizeBytes} bytes) under the standing consent recorded in the settings.",
+                requirement.Id.Value,
+                version,
+                artefact.Size);
+        }
+
+        var install = await acquirer
+            .InstallAsync(requirement.Id, version, artefact, cancellationToken, ToProgress(options, requirement.Id.Value, version, artefact.Size))
+            .ConfigureAwait(false);
 
         if (!install.IsUsable)
         {
@@ -334,6 +394,37 @@ public sealed class ComponentService : IComponentService, IComponentLocator
                 Path.Combine(install.InstallPath!, artefact.EntryPoint.Replace('/', Path.DirectorySeparatorChar))));
     }
 
+    /// <summary>
+    /// Adapts the acquirer's raw byte progress into the typed progress
+    /// of the reconcile options, throttled to at most one report per ten
+    /// percent so logs and the UI stay readable.
+    /// </summary>
+    private static IProgress<long>? ToProgress(
+        ComponentReconcileOptions options,
+        string id,
+        ComponentVersion version,
+        long totalBytes)
+    {
+        if (options.Progress is null)
+        {
+            return null;
+        }
+
+        var target = options.Progress;
+        var lastBucket = -1;
+        return new Progress<long>(bytes =>
+        {
+            // Bytes can only grow, and downloads never exceed the catalog
+            // size, so the bucket count is stable for a given download.
+            var bucket = totalBytes <= 0 ? 0 : (int)Math.Min(10, bytes * 10 / totalBytes);
+            if (bucket != lastBucket)
+            {
+                lastBucket = bucket;
+                target.Report(new ComponentDownloadProgress(id, version.ToString(), bytes, totalBytes));
+            }
+        });
+    }
+
     /// <inheritdoc />
     public ComponentLocation? Locate(string id)
     {
@@ -351,9 +442,9 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         var resolution = new ComponentResolver(
             _store,
             new SystemComponentDetector(_processRunner, _pathCandidateExpander))
-            .ResolveDetailed(requirement, _policy, _userPaths);
+            .ResolveDetailed(requirement, _policy, _userPaths, RequiredMajor(componentId));
         return resolution.Component is { } resolved
-            ? new ComponentLocation(resolved.Id.Value, resolved.Root, resolved.BinDirectory)
+            ? new ComponentLocation(resolved.Id.Value, resolved.Root, resolved.BinDirectory, resolved.Version.ToString())
             : null;
     }
 

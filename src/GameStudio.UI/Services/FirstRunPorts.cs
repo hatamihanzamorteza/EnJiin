@@ -83,3 +83,25 @@ public interface IExternalDatabaseTester
     /// <returns>Null when the connection works, otherwise a plain-language reason.</returns>
     Task<string?> TestAsync(string connectionString, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// Checks whether the operating system can run the components a
+/// download would install. A port so the wizard's components step stays
+/// testable; the desktop host implements it with the Windows Visual C++
+/// Redistributable check, which the PostgreSQL binaries need.
+/// </summary>
+public interface IComponentPrerequisiteChecker
+{
+    /// <summary>
+    /// Checks the prerequisite, best effort.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the check.</param>
+    /// <returns>True when downloaded components can run on this machine.</returns>
+    bool IsSatisfied(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets the actionable message shown when the prerequisite is
+    /// missing, including the official download link.
+    /// </summary>
+    string MissingMessage { get; }
+}

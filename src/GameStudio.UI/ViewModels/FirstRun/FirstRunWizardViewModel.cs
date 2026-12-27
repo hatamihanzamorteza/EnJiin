@@ -35,6 +35,7 @@ public sealed partial class FirstRunWizardViewModel : ViewModelBase
     private readonly AppSettings _currentSettings;
     private readonly Func<string, ISettingsService> _settingsFactory;
     private readonly Func<string, ISecretStore> _secretStoreFactory;
+    private readonly TimeProvider _timeProvider;
     private ResolvedStorage _storage;
     private readonly TaskCompletionSource<FirstRunOutcome?> _completion = new();
 
@@ -51,6 +52,7 @@ public sealed partial class FirstRunWizardViewModel : ViewModelBase
     /// <param name="components">The components step.</param>
     /// <param name="database">The database step.</param>
     /// <param name="provisioning">The provisioning step.</param>
+    /// <param name="timeProvider">The clock for consent timestamps; defaults to the system clock.</param>
     public FirstRunWizardViewModel(
         FirstRunEntryKind entry,
         AppSettings currentSettings,
@@ -61,7 +63,8 @@ public sealed partial class FirstRunWizardViewModel : ViewModelBase
         StorageStepViewModel storageStep,
         ComponentsStepViewModel components,
         DatabaseStepViewModel database,
-        ProvisioningStepViewModel provisioning)
+        ProvisioningStepViewModel provisioning,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(currentSettings);
         ArgumentNullException.ThrowIfNull(storage);
@@ -74,6 +77,7 @@ public sealed partial class FirstRunWizardViewModel : ViewModelBase
         _storage = storage;
         _settingsFactory = settingsFactory;
         _secretStoreFactory = secretStoreFactory;
+        _timeProvider = timeProvider ?? TimeProvider.System;
 
         Welcome = welcome;
         Storage = storageStep;
@@ -317,6 +321,7 @@ public sealed partial class FirstRunWizardViewModel : ViewModelBase
             DatabaseMode = Database.SelectedMode,
             WorkspaceRoot = _storage.WorkspaceRoot,
             FirstRunCompleted = true,
+            ComponentConsents = CollectStandingConsents(),
         };
 
         var settingsService = _settingsFactory(_storage.StateRoot);
@@ -334,6 +339,44 @@ public sealed partial class FirstRunWizardViewModel : ViewModelBase
             _storage,
             settingsService.Load(),
             external.Length == 0 ? null : external);
+    }
+
+    /// <summary>
+    /// The standing consents the user's ticked download boxes translate
+    /// into: one record per component that was approved for download,
+    /// carrying the major version and the exact approved size. Later
+    /// launches may download the same component again - same major, no
+    /// more bytes - without asking; anything else reopens this step.
+    /// </summary>
+    /// <returns>Consent records by component id, or null when nothing was approved.</returns>
+    private IReadOnlyDictionary<string, ComponentConsent>? CollectStandingConsents()
+    {
+        Dictionary<string, ComponentConsent>? consents = null;
+        foreach (var row in Components.Rows)
+        {
+            if (!row.DownloadConsented
+                || row.Plan.DownloadSizeBytes is not { } size
+                || string.IsNullOrWhiteSpace(row.Plan.Version)
+                || !TryParseMajor(row.Plan.Version, out var major))
+            {
+                continue;
+            }
+
+            consents ??= new Dictionary<string, ComponentConsent>(StringComparer.Ordinal);
+            consents[row.Id] = new ComponentConsent(
+                major,
+                size,
+                _timeProvider.GetUtcNow().ToString("O"));
+        }
+
+        return consents;
+    }
+
+    private static bool TryParseMajor(string version, out int major)
+    {
+        var dot = version.IndexOf('.');
+        var head = dot < 0 ? version : version[..dot];
+        return int.TryParse(head, out major) && major > 0;
     }
 
     private void GoToStep(int index)

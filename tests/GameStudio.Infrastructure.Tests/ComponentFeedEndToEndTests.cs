@@ -125,7 +125,7 @@ public class ComponentFeedEndToEndTests : IDisposable
         var manifest = RequirementsManifest.Create(new ComponentRequirement(
             ComponentId.Parse("postgresql"),
             ComponentKind.Service,
-            VersionRange.Parse(">=16.4"),
+            VersionRange.Parse(">=16.4 <17"),
             Required: true,
             Description: "The project database.",
             Condition: ComponentCondition.Always,
@@ -140,7 +140,10 @@ public class ComponentFeedEndToEndTests : IDisposable
             MachinePolicy.None,
             runner);
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.True(status.IsUsable, status.Message);
@@ -210,7 +213,7 @@ public class ComponentFeedEndToEndTests : IDisposable
         var manifest = RequirementsManifest.Create(new ComponentRequirement(
             ComponentId.Parse("postgresql"),
             ComponentKind.Service,
-            VersionRange.Parse(">=16.4"),
+            VersionRange.Parse(">=16.4 <17"),
             Required: true,
             Description: "The project database.",
             Condition: ComponentCondition.Always,
@@ -225,7 +228,10 @@ public class ComponentFeedEndToEndTests : IDisposable
             MachinePolicy.None,
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
@@ -243,7 +249,7 @@ public class ComponentFeedEndToEndTests : IDisposable
         var manifest = RequirementsManifest.Create(new ComponentRequirement(
             ComponentId.Parse("postgresql"),
             ComponentKind.Service,
-            VersionRange.Parse(">=16.4"),
+            VersionRange.Parse(">=16.4 <17"),
             Required: true,
             Description: "The project database.",
             Condition: ComponentCondition.Always,
@@ -258,7 +264,10 @@ public class ComponentFeedEndToEndTests : IDisposable
             MachinePolicy.None,
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);

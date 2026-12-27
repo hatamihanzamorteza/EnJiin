@@ -18,6 +18,7 @@ public sealed partial class ComponentsStepViewModel : WizardStepViewModelBase
 {
     private readonly Func<string, IComponentService> _serviceFactory;
     private readonly IFolderPicker _folderPicker;
+    private readonly IComponentPrerequisiteChecker? _prerequisiteChecker;
     private IComponentService? _service;
     private string _componentsRoot;
     private string _builtRoot = string.Empty;
@@ -29,15 +30,18 @@ public sealed partial class ComponentsStepViewModel : WizardStepViewModelBase
     /// <param name="serviceFactory">Builds the component service for a components root.</param>
     /// <param name="folderPicker">The folder and file picker.</param>
     /// <param name="initialComponentsRoot">The components root the startup pipeline resolved.</param>
+    /// <param name="prerequisiteChecker">Checks the operating-system prerequisites a download would need; null skips the check.</param>
     public ComponentsStepViewModel(
         Func<string, IComponentService> serviceFactory,
         IFolderPicker folderPicker,
-        string initialComponentsRoot)
+        string initialComponentsRoot,
+        IComponentPrerequisiteChecker? prerequisiteChecker = null)
     {
         _serviceFactory = serviceFactory ?? throw new ArgumentNullException(nameof(serviceFactory));
         _folderPicker = folderPicker ?? throw new ArgumentNullException(nameof(folderPicker));
         ArgumentException.ThrowIfNullOrWhiteSpace(initialComponentsRoot);
         _componentsRoot = initialComponentsRoot;
+        _prerequisiteChecker = prerequisiteChecker;
         _rows = [];
     }
 
@@ -54,6 +58,10 @@ public sealed partial class ComponentsStepViewModel : WizardStepViewModelBase
     /// <summary>Gets or sets the failure context shown at the top in recovery mode, if any.</summary>
     [ObservableProperty]
     private string? _errorContext;
+
+    /// <summary>Gets the warning shown when the operating system cannot run what would be downloaded, if any.</summary>
+    [ObservableProperty]
+    private string? _prerequisiteWarning;
 
     /// <summary>
     /// Gets the user-chosen component directories by id, ready for the
@@ -107,6 +115,8 @@ public sealed partial class ComponentsStepViewModel : WizardStepViewModelBase
                     }
                     : new ComponentPlanRow(plan))
                 .ToList();
+
+            PrerequisiteWarning = await CheckPrerequisiteAsync().ConfigureAwait(true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -122,6 +132,11 @@ public sealed partial class ComponentsStepViewModel : WizardStepViewModelBase
     /// <inheritdoc />
     public override string? Validate()
     {
+        if (!string.IsNullOrWhiteSpace(PrerequisiteWarning))
+        {
+            return PrerequisiteWarning;
+        }
+
         var missing = Rows.Where(row => !row.IsSatisfied).Select(row => $"'{row.Id}'").ToList();
         return missing.Count == 0
             ? null
@@ -135,6 +150,43 @@ public sealed partial class ComponentsStepViewModel : WizardStepViewModelBase
         {
             row.ResetChoice();
         }
+    }
+
+    [RelayCommand]
+    private async Task RecheckPrerequisitesAsync()
+    {
+        if (_prerequisiteChecker is null || !Rows.Any(row => row.CanDownload))
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            PrerequisiteWarning = await CheckPrerequisiteAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Checks the operating-system prerequisites of a download - on
+    /// Windows, the Visual C++ Redistributable the PostgreSQL binaries
+    /// need - and returns the actionable warning when one is missing.
+    /// </summary>
+    /// <returns>The warning text, or null when everything needed is present.</returns>
+    private async Task<string?> CheckPrerequisiteAsync()
+    {
+        if (_prerequisiteChecker is null || !Rows.Any(row => row.CanDownload))
+        {
+            return null;
+        }
+
+        var satisfied = await Task.Run(() => _prerequisiteChecker.IsSatisfied(CancellationToken.None))
+            .ConfigureAwait(true);
+        return satisfied ? null : _prerequisiteChecker.MissingMessage;
     }
 
     [RelayCommand]

@@ -35,8 +35,11 @@ public sealed class ReconcileComponentsStep : IStartupStep
     /// the embedded manifest, the machine policy and the catalog source.
     /// </summary>
     /// <param name="policyOverride">Replaces the loaded machine policy, for the --offline run modifier.</param>
-    public ReconcileComponentsStep(MachinePolicy? policyOverride = null)
-        : this(context => ReconcileWithEmbeddedManifest(context, policyOverride))
+    /// <param name="options">The reconcile options; the default is the automatic startup path, on which downloads run only under standing consent. The wizard and the unattended first run pass an explicit request.</param>
+    public ReconcileComponentsStep(
+        MachinePolicy? policyOverride = null,
+        ComponentReconcileOptions? options = null)
+        : this(context => ReconcileWithEmbeddedManifest(context, policyOverride, options))
     {
     }
 
@@ -82,15 +85,27 @@ public sealed class ReconcileComponentsStep : IStartupStep
 
     private static async Task<IReadOnlyList<ComponentStatus>> ReconcileWithEmbeddedManifest(
         StartupContext context,
-        MachinePolicy? policyOverride = null)
+        MachinePolicy? policyOverride = null,
+        ComponentReconcileOptions? options = null)
     {
         var policy = policyOverride ?? MachinePolicy.Load();
         var settings = context.Settings!;
         var service = ComponentServiceBuilder.Build(
             context.Storage!.ComponentsRoot,
             settings,
-            policy);
+            policy,
+            context.Storage.StateRoot);
 
-        return await service.ReconcileAsync(settings.DatabaseMode, context.CancellationToken).ConfigureAwait(false);
+        // The automatic startup path reports download progress to the
+        // file log, so a consented download is always visible.
+        options ??= new ComponentReconcileOptions(
+            DownloadExplicitlyRequested: false,
+            Progress: new Progress<ComponentDownloadProgress>(progress =>
+                context.Log(
+                    "INFO",
+                    $"Downloading '{progress.Id}' {progress.Version}: " +
+                    $"{progress.BytesTransferred / 1_000_000.0:0.#} MB of {progress.TotalBytes / 1_000_000.0:0.#} MB.")));
+
+        return await service.ReconcileAsync(settings.DatabaseMode, context.CancellationToken, options).ConfigureAwait(false);
     }
 }

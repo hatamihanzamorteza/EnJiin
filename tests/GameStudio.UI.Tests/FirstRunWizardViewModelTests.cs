@@ -453,6 +453,88 @@ public sealed class FirstRunWizardViewModelTests : IDisposable
     /// provisioners. The factory functions hand the wizard one instance
     /// per root, like the desktop host does.
     /// </summary>
+    /// <summary>
+    /// The wizard records one standing consent per ticked download row -
+    /// the major and the exact approved size - so later launches may
+    /// download the same component again without asking, and anything
+    /// larger or newer asks again (ADR: standing consent).
+    /// </summary>
+    [Fact]
+    public async Task Ticked_download_rows_become_standing_consents_in_the_settings()
+    {
+        using var harness = new WizardHarness();
+        harness.Components.Plans =
+        [
+            new ComponentPlan(
+                "postgresql",
+                ComponentPlanState.WillDownload,
+                Version: "17.5.0",
+                Origin: null,
+                Path: null,
+                DownloadSizeBytes: 500_000,
+                Message: "Not installed; the catalog offers 17.5.0."),
+            new ComponentPlan(
+                "unrelated",
+                ComponentPlanState.FoundExisting,
+                Version: "3.1.0",
+                Origin: GameStudio.Application.ComponentOrigin.External,
+                Path: "/opt/unrelated",
+                DownloadSizeBytes: null,
+                Message: "Found."),
+        ];
+
+        var wizard = harness.Wizard();
+        await wizard.NextCommand.ExecuteAsync(null); // welcome -> storage
+        await wizard.NextCommand.ExecuteAsync(null); // storage -> components
+        await wizard.Components.EnteredCompletion; // the plans load
+
+        var row = Assert.Single(wizard.Components.Rows, candidate => candidate.Id == "postgresql");
+        row.DownloadConsented = true;
+
+        await wizard.NextCommand.ExecuteAsync(null); // components -> database
+        await wizard.NextCommand.ExecuteAsync(null); // database -> provisioning persists
+
+        var saved = harness.Settings.Load();
+        Assert.NotNull(saved.ComponentConsents);
+        var consent = Assert.Single(saved.ComponentConsents!);
+        Assert.Equal("postgresql", consent.Key);
+        Assert.Equal(17, consent.Value.Major);
+        Assert.Equal(500_000, consent.Value.MaxDownloadBytes);
+        Assert.False(string.IsNullOrWhiteSpace(consent.Value.ConsentedUtc));
+    }
+
+    /// <summary>
+    /// A row the user never ticked records no consent: nothing may be
+    /// downloaded later without asking.
+    /// </summary>
+    [Fact]
+    public async Task Unticked_rows_record_no_consent()
+    {
+        using var harness = new WizardHarness();
+        harness.Components.Plans =
+        [
+            new ComponentPlan(
+                "postgresql",
+                ComponentPlanState.WillDownload,
+                Version: "17.5.0",
+                Origin: null,
+                Path: null,
+                DownloadSizeBytes: 500_000,
+                Message: "Not installed; the catalog offers 17.5.0."),
+        ];
+
+        var wizard = harness.Wizard();
+        await wizard.NextCommand.ExecuteAsync(null); // welcome -> storage
+        await wizard.NextCommand.ExecuteAsync(null); // storage -> components
+        await wizard.Components.EnteredCompletion;
+
+        await wizard.NextCommand.ExecuteAsync(null); // components -> database
+        await wizard.NextCommand.ExecuteAsync(null); // database -> provisioning persists
+
+        var saved = harness.Settings.Load();
+        Assert.Null(saved.ComponentConsents);
+    }
+
     private sealed class WizardHarness : IDisposable
     {
         public WizardHarness()

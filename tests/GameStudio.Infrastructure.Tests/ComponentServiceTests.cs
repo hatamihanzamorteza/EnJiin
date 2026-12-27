@@ -120,7 +120,10 @@ public class ComponentServiceTests : IDisposable
             new FakeProcessRunner(),
             options: new AcquisitionOptions(AttemptsPerUrl: 2, RetryDelay: TimeSpan.FromMilliseconds(10)));
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.True(status.IsUsable, status.Message);
@@ -172,7 +175,10 @@ public class ComponentServiceTests : IDisposable
             MachinePolicy.None,
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
@@ -211,7 +217,10 @@ public class ComponentServiceTests : IDisposable
                 MachinePolicy.None,
                 runner);
 
-            var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+            var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
             var status = Assert.Single(statuses);
             Assert.True(status.IsUsable, status.Message);
@@ -240,7 +249,10 @@ public class ComponentServiceTests : IDisposable
             MachinePolicy.None,
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
@@ -268,7 +280,10 @@ public class ComponentServiceTests : IDisposable
                 StateRoot: null, ComponentsRoot: null, WorkspaceRoot: null, PinnedComponents: null),
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
@@ -301,7 +316,10 @@ public class ComponentServiceTests : IDisposable
             MachinePolicy.None,
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.True(status.IsUsable, status.Message);
@@ -333,7 +351,10 @@ public class ComponentServiceTests : IDisposable
         Assert.True(File.Exists(Path.Combine(import.Path!, "bin", "postgres")));
 
         // The imported version now satisfies reconciliation.
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
         Assert.True(Assert.Single(statuses).IsUsable);
     }
 
@@ -460,7 +481,10 @@ public class ComponentServiceTests : IDisposable
             MachinePolicy.None,
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
         Assert.True(Assert.Single(statuses).IsUsable);
 
         var plans = await service.PlanAsync(DatabaseMode.Managed, CancellationToken.None);

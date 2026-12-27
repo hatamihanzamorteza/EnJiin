@@ -91,6 +91,37 @@ function New-StubPostgres([string]$Version, [string]$OutputRoot) {
     $zip = Join-Path $WorkDir "feed\stub-postgres-$Version-win-x64.zip"
     Compress-Archive -Path (Join-Path $OutputRoot 'pgsql') -DestinationPath $zip -Force
     Assert-True (Test-Path $zip) "the stub zip $zip was not written"
+    Set-StubZipSize $zip
+}
+
+function Set-StubZipSize([string]$Zip) {
+    # Every stub version's artefact is padded to one fixed byte size
+    # (a zip comment appended past the end-of-central-directory record).
+    # The standing consent records the size the user approved, and a
+    # newer minor must not exceed it - so all stub versions must measure
+    # exactly the same.
+    $target = $script:StubZipBytes
+    if (-not $target) {
+        $natural = (Get-Item -LiteralPath $Zip).Length
+        $script:StubZipBytes = [Math]::Ceiling($natural / 65536.0) * 65536
+        $target = $script:StubZipBytes
+        Say "stub archives padded to $target bytes"
+    }
+
+    $current = (Get-Item -LiteralPath $Zip).Length
+    if ($current -gt $target) { Fail "the stub archive outgrew the fixed size $target" }
+    $pad = [int]($target - $current)
+    if ($pad -gt 0) {
+        Add-Type -AssemblyName System.IO.Compression
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $stream = [IO.File]::Open($Zip, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite)
+        try {
+            $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Update)
+            try { $archive.Comment = 'x' * $pad } finally { $archive.Dispose() }
+        } finally { $stream.Dispose() }
+    }
+
+    Assert-True ((Get-Item -LiteralPath $Zip).Length -eq $target) "the stub archive was not padded to $target"
 }
 
 function New-SourcesFile([string]$Version, [string]$Path) {
@@ -244,7 +275,7 @@ function Assert-FeedSince([int]$Mark, [string]$Pattern, [int]$Expected, [string]
     Assert-True ($hits.Count -eq $Expected) "$What - expected $Expected request(s) matching '$Pattern' since the mark, saw $($hits.Count): $($since -join ' | ')"
 }
 
-function Publish-App([string]$Version, [switch]$NewerManifest) {
+function Publish-App([string]$Version, [string]$RequiredComponentMinor) {
     Say "publishing and packing EnJiin $Version"
     $manifest = Join-Path $RepoRoot $ManifestPath
     # Every e2e build renames the detect executable to the stub's name:
@@ -252,10 +283,12 @@ function Publish-App([string]$Version, [switch]$NewerManifest) {
     # shadow the catalog this run serves (the shipped manifest is
     # restored afterwards).
     $content = (Get-Content $manifest -Raw) -replace '"executableName": "postgres"', '"executableName": "enjiin-stub-postgres"'
-    if ($NewerManifest) {
-        # 0.2.0 additionally requires a component minor newer than what
-        # 0.1.x needs.
-        $content = $content -replace '"range": ">=16.4"', '"range": ">=17.13"'
+    if ($RequiredComponentMinor) {
+        # This build requires a component minor newer than the base
+        # manifest's, still on the same major (a stateful component never
+        # changes major through a range: an open-ended range is a build
+        # error).
+        $content = $content -replace '"range": ">=17.0 <18"', ('"range": ">=' + $RequiredComponentMinor + ' <18"')
     }
     Set-Content -LiteralPath $manifest -Value $content
     try {
@@ -270,7 +303,7 @@ function Publish-App([string]$Version, [switch]$NewerManifest) {
             -Version $Version -Channel 'win' `
             -PackDir (Join-Path $WorkDir "publish/$Version") `
             -OutputDir (Join-Path $WorkDir 'feed') `
-            -Framework 'net10.0-x64-runtime' `
+            -Framework 'net10.0-x64-runtime,vcredist143-x64' `
             -ReleaseNotes $notes | Write-Host
         if ($LASTEXITCODE -ne 0) { Fail "pack $Version failed" }
     } finally {
@@ -439,7 +472,7 @@ try {
     # ------------------------------------------------------------------
     New-StubPostgres '17.13.0' (Join-Path $WorkDir 'stub-postgres-17.13.0')
     New-Catalog @('17.12.0', '17.13.0')
-    Publish-App '0.2.0' -NewerManifest
+    Publish-App '0.2.0' '17.13'
     # The mark starts after the catalog builder's own download, so only
     # the application's requests are counted from here on.
     $mark3 = FeedMark
@@ -572,6 +605,35 @@ try {
     Say 'scenario 6 passed: the unattended first run provisioned, recorded consent and no-opped the second time'
 
     # ------------------------------------------------------------------
+    # Scenario 8: an update that needs a newer component downloads it
+    # under the standing consent the first run recorded - no asking
+    # again, because it is the same major and no more bytes.
+    # ------------------------------------------------------------------
+    New-StubPostgres '17.14.0' (Join-Path $WorkDir 'stub-postgres-17.14.0')
+    New-Catalog @('17.12.0', '17.13.0', '17.14.0')
+    Publish-App '0.3.0' '17.14'
+    $mark8 = FeedMark
+    Invoke-App @('update', 'check') @(3)
+    Invoke-App @('update', 'download')
+    Invoke-App @('update', 'apply', '--no-restart')
+    Wait-AppVersion '0.3.0'
+
+    # The update itself downloaded no components.
+    Assert-FeedSince $mark8 'stub-postgres' 0 'the app update must not fetch components'
+
+    # The next launch (the diagnose command walks exactly the startup
+    # reconciliation, the automatic path) needs PostgreSQL >=17.14 and
+    # downloads it under the standing consent - visibly, with the
+    # progress lines, and nothing else.
+    $diagnosed = Invoke-App @('diagnose') -TimeoutSeconds 300
+    Assert-True ($diagnosed.Output -match '17\.14\.0 via Managed') 'the newer component did not download under standing consent'
+    Assert-True ($diagnosed.Output -match 'downloading postgresql 17\.14\.0') 'the standing-consent download was not visible in the output'
+    Assert-FeedSince $mark8 'stub-postgres-17.14.0' 1 'exactly one newer-component download under standing consent'
+    Assert-FeedSince $mark8 'stub-postgres' 1 'nothing else was downloaded'
+    Assert-True (Test-Path (Join-Path $WorkDir 'components-c\postgresql\17.13.0')) 'the previous component version was removed'
+    Say 'scenario 8 passed: the update that needed a newer component downloaded it under standing consent'
+
+    # ------------------------------------------------------------------
     # Scenario 7: uninstall keeps everything the user owns.
     # ------------------------------------------------------------------
     # The components tree legitimately grew in scenarios 2-3; the proof
@@ -596,7 +658,7 @@ try {
     Assert-True (Test-Path (Join-Path $WorkDir 'workspace-a\marker.txt')) 'the workspace did not survive the uninstall'
     Say 'scenario 7 passed: uninstall removed the app only'
 
-    Say 'ALL SEVEN SCENARIOS PASSED'
+    Say 'ALL EIGHT SCENARIOS PASSED'
     exit 0
 } catch {
     Dump-Diagnostics
