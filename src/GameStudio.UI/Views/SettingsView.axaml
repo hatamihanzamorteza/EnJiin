@@ -170,11 +170,13 @@
             <Separator />
             <TextBlock Text="Compliance" Classes="fieldLabel" />
             <StackPanel Spacing="6">
+              <Button Content="Open the licence" Command="{Binding OpenLicenceCommand}"
+                      IsVisible="{Binding HasLicence}" HorizontalAlignment="Left" />
               <Button Content="Open the third-party notices" Command="{Binding OpenNoticesCommand}"
                       IsVisible="{Binding HasNotices}" HorizontalAlignment="Left" />
               <Button Content="Open the software bill of materials (SBOM)" Command="{Binding OpenSbomCommand}"
                       IsVisible="{Binding HasSbom}" HorizontalAlignment="Left" />
-              <TextBlock Text="The notices and the SBOM ship inside the installation folder of EnJiin."
+              <TextBlock Text="The licence, the notices and the SBOM ship inside the installation folder of EnJiin."
                          Classes="hintText" TextWrapping="Wrap" IsVisible="{Binding HasNotices}" />
             </StackPanel>
           </StackPanel>

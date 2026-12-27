@@ -417,6 +417,106 @@ public class ComponentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Plan_names_the_Rosetta_translation_for_an_arm64_Mac()
+    {
+        // The only macOS PostgreSQL binaries anyone publishes are x64;
+        // an arm64 Mac still gets the managed download through Rosetta,
+        // and the plan says so in plain words.
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.5.0",
+              "artefacts": [{
+                "runtimeId": "osx-x64",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            Path.Combine(_root, "plan-rosetta-components"),
+            MachinePolicy.None,
+            new FakeProcessRunner(),
+            runtimeIdProvider: () => "osx-arm64");
+
+        var plans = await service.PlanAsync(DatabaseMode.Managed, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.WillDownload, plan.State);
+        Assert.Contains("Rosetta", plan.Message, StringComparison.Ordinal);
+        Assert.Equal(0, server.RequestsServed);
+    }
+
+    [Fact]
+    public async Task Plan_makes_no_architecture_note_for_a_native_artefact()
+    {
+        // The same machine shape, but the artefact matches it: nothing
+        // about Rosetta belongs in the message.
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.5.0",
+              "artefacts": [{
+                "runtimeId": "osx-arm64",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            Path.Combine(_root, "plan-native-components"),
+            MachinePolicy.None,
+            new FakeProcessRunner(),
+            runtimeIdProvider: () => "osx-arm64");
+
+        var plans = await service.PlanAsync(DatabaseMode.Managed, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.WillDownload, plan.State);
+        Assert.DoesNotContain("Rosetta", plan.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Plan_reports_not_needed_in_external_database_mode_without_loading_the_catalog()
     {
         var manifest = RequirementsManifest.Create(PostgresRequirement());

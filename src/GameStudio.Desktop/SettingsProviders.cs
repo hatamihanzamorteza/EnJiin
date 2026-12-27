@@ -149,7 +149,9 @@ internal static class SettingsProviders
             return new AboutInfo(
                 ProductInfo.InformationalVersion,
                 ReadSourceRevision(),
-                "EnJiin is proprietary software. It depends on third-party components; see the notices and the SBOM shipped in the installation folder.",
+                "EnJiin is proprietary software. The full licence text ships with the installation, " +
+                "alongside the third-party notices and the SBOM.",
+                ExistingOrNull("LICENSE.txt"),
                 ExistingOrNull("THIRD-PARTY-NOTICES.txt"),
                 ExistingOrNull("sbom.json"));
         }

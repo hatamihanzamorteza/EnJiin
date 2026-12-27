@@ -106,12 +106,14 @@ public interface IDiagnosticsProvider
 /// <param name="Version">The product version.</param>
 /// <param name="Commit">The source revision this build was made from, when known.</param>
 /// <param name="Licence">The licence of the product itself.</param>
+/// <param name="LicencePath">The shipped licence document, when present.</param>
 /// <param name="NoticesPath">The shipped THIRD-PARTY-NOTICES file, when present.</param>
 /// <param name="SbomPath">The shipped CycloneDX SBOM file, when present.</param>
 public sealed record AboutInfo(
     string Version,
     string? Commit,
     string Licence,
+    string? LicencePath,
     string? NoticesPath,
     string? SbomPath);
 

@@ -45,7 +45,7 @@ public sealed class SettingsViewModelTests : IDisposable
             Database = database ?? new DatabaseStatusSnapshot(
                 DatabaseMode.Managed, ClusterMajor: 17, DataDirectory: "/state/database/cluster", BackupDirectory: "/state/database/backups"),
             Availability = availability,
-            About = about ?? new AboutInfo("0.2.1", "abc1234", "Test licence.", NoticesPath: null, SbomPath: null),
+            About = about ?? new AboutInfo("0.2.1", "abc1234", "Test licence.", LicencePath: null, NoticesPath: null, SbomPath: null),
             Diagnostics = diagnostics ?? "Product: EnJiin 0.2.1",
         };
         return (harness.BuildPage(), harness);
@@ -362,13 +362,31 @@ public sealed class SettingsViewModelTests : IDisposable
     public async Task About_ShowsTheBuildFactsAndShippedDocuments()
     {
         var (page, _) = NewPage(about: new AboutInfo(
-            "0.2.1", "abc1234", "Test licence.", "/app/THIRD-PARTY-NOTICES.txt", "/app/sbom.json"));
+            "0.2.1",
+            "abc1234",
+            "Test licence.",
+            "/app/LICENSE.txt",
+            "/app/THIRD-PARTY-NOTICES.txt",
+            "/app/sbom.json"));
         await page.LoadAsync(CancellationToken.None);
 
         Assert.Equal("EnJiin 0.2.1", page.About.VersionText);
         Assert.Equal("Built from abc1234", page.About.CommitText);
+        Assert.True(page.About.HasLicence);
         Assert.True(page.About.HasNotices);
         Assert.True(page.About.HasSbom);
+    }
+
+    [Fact]
+    public async Task About_OpensTheShippedLicenceFolder()
+    {
+        var (page, harness) = NewPage(about: new AboutInfo(
+            "0.2.1", "abc1234", "Test licence.", "/app/LICENSE.txt", null, null));
+        await page.LoadAsync(CancellationToken.None);
+
+        page.About.OpenLicenceCommand.Execute(null);
+
+        Assert.Equal("/app", harness.OpenedDirectory);
     }
 
     [Fact]

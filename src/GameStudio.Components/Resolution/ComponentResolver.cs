@@ -510,11 +510,13 @@ public sealed class ComponentResolver
     /// <param name="requirement">The requirement from the manifest.</param>
     /// <param name="catalogEntry">The matching catalog entry.</param>
     /// <param name="requiredMajor">When set, only this major version is downloaded - a stateful component never changes major through an automatic download.</param>
+    /// <param name="runtimeIdentifier">The machine's runtime identifier; null uses the running process's.</param>
     /// <returns>The version and artefact to acquire, or null when the catalog cannot satisfy the requirement.</returns>
     public static (ComponentVersion Version, CatalogArtefact Artefact)? SelectForAcquisition(
         ComponentRequirement requirement,
         CatalogEntry catalogEntry,
-        int? requiredMajor = null)
+        int? requiredMajor = null,
+        string? runtimeIdentifier = null)
     {
         ArgumentNullException.ThrowIfNull(requirement);
         ArgumentNullException.ThrowIfNull(catalogEntry);
@@ -531,7 +533,7 @@ public sealed class ComponentResolver
                 continue;
             }
 
-            var artefact = SelectArtefact(version.Artefacts);
+            var artefact = SelectArtefact(version.Artefacts, runtimeIdentifier);
             if (artefact is not null)
             {
                 return (version.Version, artefact);
@@ -545,15 +547,25 @@ public sealed class ComponentResolver
     /// Picks the artefact for the current platform: exact runtime
     /// identifier first, then any artefact of the same OS and CPU
     /// architecture (so a <c>linux-x64</c> artefact also serves a
-    /// <c>linux-musl-x64</c> machine).
+    /// <c>linux-musl-x64</c> machine). On Apple Silicon macOS an
+    /// <c>osx-x64</c> artefact also serves an <c>osx-arm64</c> machine:
+    /// the only macOS PostgreSQL binaries anyone publishes are x64,
+    /// and macOS runs them through Rosetta 2 - the wizard's
+    /// prerequisite check names Rosetta before anything downloads.
+    /// Windows and Linux never fall across architectures: the x64
+    /// emulation there is unproven for a service component, so those
+    /// machines fall back to discovery and offline import instead.
     /// </summary>
     /// <param name="artefacts">The available artefacts.</param>
+    /// <param name="runtimeIdentifier">The machine's runtime identifier; null uses the running process's.</param>
     /// <returns>The best matching artefact, or null.</returns>
-    public static CatalogArtefact? SelectArtefact(IReadOnlyList<CatalogArtefact> artefacts)
+    public static CatalogArtefact? SelectArtefact(
+        IReadOnlyList<CatalogArtefact> artefacts,
+        string? runtimeIdentifier = null)
     {
         ArgumentNullException.ThrowIfNull(artefacts);
 
-        var currentRid = RuntimeInformation.RuntimeIdentifier;
+        var currentRid = runtimeIdentifier ?? RuntimeInformation.RuntimeIdentifier;
 
         var exact = artefacts.FirstOrDefault(artefact => artefact.RuntimeId == currentRid);
         if (exact is not null)
@@ -562,11 +574,28 @@ public sealed class ComponentResolver
         }
 
         var (os, arch) = SplitRid(currentRid);
-        return artefacts.FirstOrDefault(artefact =>
+        var sameArchitecture = artefacts.FirstOrDefault(artefact =>
         {
             var (artefactOs, artefactArch) = SplitRid(artefact.RuntimeId);
             return artefactOs == os && artefactArch == arch;
         });
+        if (sameArchitecture is not null)
+        {
+            return sameArchitecture;
+        }
+
+        // The one cross-architecture fallback the product allows: an
+        // x64 service artefact under Rosetta 2 on Apple Silicon.
+        if (os == "osx" && arch == "arm64")
+        {
+            return artefacts.FirstOrDefault(artefact =>
+            {
+                var (artefactOs, artefactArch) = SplitRid(artefact.RuntimeId);
+                return artefactOs == os && artefactArch == "x64";
+            });
+        }
+
+        return null;
     }
 
     private ResolvedComponent? ResolveExact(
@@ -682,6 +711,32 @@ public sealed class ComponentResolver
     {
         var key = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "osx" : "linux";
         return requirement.Detect?.GetValueOrDefault(key);
+    }
+
+    /// <summary>
+    /// Whether an artefact whose runtime identifier differs from the
+    /// machine's is the Rosetta case: an x64 service artefact selected
+    /// for an Apple Silicon Mac. Every other cross-identifier pair is
+    /// either the same architecture with a qualifier (a
+    /// <c>linux-musl-x64</c> machine with a <c>linux-x64</c> artefact -
+    /// native, no note) or never selected at all.
+    /// </summary>
+    /// <param name="machineRid">The machine's runtime identifier.</param>
+    /// <param name="artefactRid">The selected artefact's runtime identifier.</param>
+    /// <returns>True when the artefact runs under Rosetta.</returns>
+    public static bool RunsUnderRosetta(string machineRid, string artefactRid)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(machineRid);
+        ArgumentException.ThrowIfNullOrWhiteSpace(artefactRid);
+
+        if (machineRid == artefactRid)
+        {
+            return false;
+        }
+
+        var (machineOs, machineArch) = SplitRid(machineRid);
+        var (artefactOs, artefactArch) = SplitRid(artefactRid);
+        return machineOs == "osx" && machineArch == "arm64" && artefactOs == "osx" && artefactArch == "x64";
     }
 
     private static (string Os, string Arch) SplitRid(string rid)

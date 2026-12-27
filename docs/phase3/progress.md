@@ -394,6 +394,84 @@ and the DatabaseChoicePersister tests.
   guard refusing a full sandbox disk - the same guard the wizard
   ships - not a regression; they pass with the disk freed.)
 
+## P5 - the small gaps
+
+- **The directory model (ADR 0015)**: the on-disk layout written down
+  in one place - the fixed `EnJiinData` anchor with the
+  schema-versioned `bootstrap.json` pointer, the three roots (state,
+  components, workspace) with their precedence (policy, environment,
+  pointer, default), what each root holds, what the installer never
+  owns, and the relocation rules the Settings page enforces.
+- **Apple Silicon (ADR 0016)**: until now an arm64 Mac resolved no
+  PostgreSQL artefact at all (the only published macOS binaries are
+  x64), so the managed database could not be provisioned on the most
+  common new Mac. The resolver now falls back to an `osx-x64` artefact
+  for an `osx-arm64` machine (a native arm64 artefact still wins when
+  one appears); the plan text says "an x64 build that runs under
+  Rosetta on this Mac"; Rosetta is a wizard prerequisite on arm64
+  Macs, detected through the installer's marker file, with Apple's
+  one documented command in the message - nothing downloads until it
+  passes. Windows and Linux never fall across architectures (ADR 0016
+  explains why), and the existing real-PostgreSQL workflow's
+  `macos-rosetta` job proves the binaries under Rosetta.
+- **The Linux tar.xz question (ADR 0007 amendment)**: settled as
+  AppImage-only - the update feed serves one package per channel, so
+  a tar.xz install could never self-update and would strand users;
+  `--appimage-extract` remains the escape hatch for a plain tree.
+- **docs/branding.md**: the name rules in one page - the product name
+  casing, the `GameStudio.*` namespaces that never surface to users,
+  the executable, channel and artifact names, what carries the
+  `ENJIIN_` prefix, and the rule that a new user-visible name updates
+  the page in the same commit.
+- **The licence inside the installer**: every publish directory now
+  ships `LICENSE.txt` next to `THIRD-PARTY-NOTICES.txt` and
+  `sbom.json` (the pack verification fails without it), and the About
+  page gained "Open the licence".
+- **Dependabot PR #2 (the Microsoft.Extensions 11.0.1 group bump)**:
+  triaged and closed with the evidence in a comment - the same six
+  bumps were applied to this branch and run locally (clean build,
+  every suite passes; the 11.x packages still carry net10.0 assets),
+  but the product deliberately stays on the .NET 10 LTS line
+  (ADR 0008), so major-version waves move with the platform review,
+  not ahead of it. `.github/dependabot.yml` now ignores semver-major
+  bumps of the Microsoft groups; patch and minor bumps keep flowing.
+- Verified locally: build with zero warnings, all suites green (648
+  tests; the 6 real-server proofs skip without a server), the format
+  gate clean, and every changed YAML parses. CI evidence for this
+  commit is pending on the owner restoring Actions capacity (see the
+  CI status section above).
+
+## CI status (action needed from the owner)
+
+The account's GitHub Actions minutes ran out between 2026-12-26 14:11
+and 2026-12-27 05:32 UTC: every workflow run since - including a
+re-run of c0bb8dc, which was green hours earlier - fails within
+seconds with no runner ever picking the job up (runner_id 0, zero
+steps), on every operating system. This is a repository-account
+limit, not a code failure. Consequences and the way out:
+
+- CI and e2e were green through c0bb8dc (run 51959309209 and the e2e
+  run 51959303322). The later pushes on this branch (2843be9, 7a855cc,
+  0889923) have **no CI evidence yet** - their runs never started.
+  Each of them is fully verified locally (build with warnings as
+  errors, the whole test suite, the format gate), but the three-OS
+  proof has to be re-collected once Actions can run again.
+- The owner can restore capacity by buying Actions minutes or
+  raising the spending limit, or by making the repository public
+  (public repositories get the standard runners free - that is
+  already the direction of the go-public checklist in the runbook).
+  Otherwise the minutes reset with the next billing cycle.
+- After capacity is back: push anything (or re-run the ci and e2e
+  workflows on 0889923) and the branch collects its green runs; the
+  e2e and ci workflows on this branch are the same ones that were
+  green on c0bb8dc.
+- Worth knowing for later: the e2e proof runs on three operating
+  systems on every push, and macOS jobs bill at a 10x multiplier on
+  a private repository - a single push burns roughly a full hour of
+  quota. P6 hardening should consider trimming the per-push burn
+  (for example the macOS e2e on a schedule instead of every push)
+  once the final three-OS proof for this branch is recorded.
+
 ## Decisions this far (owner can override)
 
 - ADR 0012: `--first-run --accept-defaults` runs the wizard's own view
@@ -412,11 +490,22 @@ and the DatabaseChoicePersister tests.
   and refuses mismatches; the upgrade to a newer major is an explicit,
   reversible flow; the Windows VC++ redistributable is an installer
   prerequisite, detected in the wizard and named by the provisioner.
+- ADR 0015: the on-disk directory model - one fixed anchor holding
+  the schema-versioned pointer file, three relocatable roots with
+  policy > environment > pointer > default precedence, and the rules
+  (the installer owns only its own folder; relocations copy, verify
+  and roll back; the workspace is never relocated into).
+- ADR 0016: Apple Silicon runs the managed service component under
+  Rosetta 2 - an osx-x64 artefact serves an osx-arm64 machine (a
+  native one wins when it exists), Rosetta is a wizard prerequisite
+  with Apple's one documented command, and Windows and Linux never
+  fall across architectures.
+- ADR 0007 amendment: Linux ships the AppImage only - no tar.xz
+  beside it, because the update feed serves one package per channel
+  and a tar.xz could never self-update.
 
 ## Next in this branch
 
-P5 (the ADR for the directory model, the macOS/Linux catalog questions,
-branding docs, licence notices, triaging Dependabot PR #2), then the
-quality audit - each with CI green on all three OSes and its evidence
-recorded here.
+P6 (the quality audit and hardening pass), then the acceptance tests
+and the final report - each with its evidence recorded here.
 

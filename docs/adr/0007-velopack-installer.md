@@ -69,3 +69,17 @@ required and missing.
 - vpk runs per OS in CI; packaging Windows Setup/MSI is only possible
   on a Windows runner, Linux AppImages on Linux, macOS packages on
   macOS.
+
+## Amendment (2026-12-27): Linux ships the AppImage only - no tar.xz
+
+The recurring question, settled: **no plain `tar.xz` next to the
+AppImage.** The update feed serves exactly one package per channel; a
+tar.xz install could never update itself from that feed, so it would
+silently strand users on old builds - the exact failure this phase
+exists to prevent. The AppImage is self-contained, updates through
+the same verified flow as every other platform, and a user who needs a
+plain tree can run `./EnJiin-*.AppImage --appimage-extract` (the
+extracted tree then simply does not self-update, which is the user's
+explicit choice). Revisit only when a distribution channel asks for a
+format we can serve updates through (a repository/package-manager
+story), not as a second artifact on the releases page.

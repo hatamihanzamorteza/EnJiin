@@ -40,6 +40,10 @@ public sealed partial class AboutViewModel : ViewModelBase
     [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
     private string _licenceText = string.Empty;
 
+    /// <summary>Gets or sets the path of the shipped licence file.</summary>
+    [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
+    private string? _licencePath;
+
     /// <summary>Gets or sets the path of the shipped notices file.</summary>
     [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
     private string? _noticesPath;
@@ -47,6 +51,9 @@ public sealed partial class AboutViewModel : ViewModelBase
     /// <summary>Gets or sets the path of the shipped SBOM file.</summary>
     [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
     private string? _sbomPath;
+
+    /// <summary>Gets a value indicating whether the licence file shipped with this build.</summary>
+    public bool HasLicence => LicencePath is not null;
 
     /// <summary>Gets a value indicating whether the notices file shipped with this build.</summary>
     public bool HasNotices => NoticesPath is not null;
@@ -61,9 +68,21 @@ public sealed partial class AboutViewModel : ViewModelBase
         VersionText = $"EnJiin {info.Version}";
         CommitText = info.Commit is { } commit ? $"Built from {commit}" : "Development build";
         LicenceText = info.Licence;
+        LicencePath = info.LicencePath;
         NoticesPath = info.NoticesPath;
         SbomPath = info.SbomPath;
         return Task.CompletedTask;
+    }
+
+    /// <summary>Opens the shipped licence file.</summary>
+    /// <returns>A command that opens the file.</returns>
+    [RelayCommand]
+    private void OpenLicence()
+    {
+        if (LicencePath is { } path)
+        {
+            _host.OpenDirectory(Path.GetDirectoryName(path)!);
+        }
     }
 
     /// <summary>Opens the shipped notices file.</summary>
@@ -86,6 +105,11 @@ public sealed partial class AboutViewModel : ViewModelBase
         {
             _host.OpenDirectory(Path.GetDirectoryName(path)!);
         }
+    }
+
+    partial void OnLicencePathChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasLicence));
     }
 
     partial void OnNoticesPathChanged(string? value)

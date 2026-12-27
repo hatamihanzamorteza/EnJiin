@@ -40,6 +40,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
     private readonly ComponentConsentContext? _consent;
     private readonly AcquisitionOptions _options;
     private readonly ILogger<ComponentService>? _logger;
+    private readonly Func<string> _runtimeIdProvider;
 
     /// <summary>
     /// Initializes the service.
@@ -56,6 +57,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
     /// <param name="consent">The user's standing download consents and the policy's forced mode; downloads that were not explicitly requested run only under this.</param>
     /// <param name="options">Acquisition tunables.</param>
     /// <param name="logger">Optional logger.</param>
+    /// <param name="runtimeIdProvider">The machine's runtime identifier, for tests; null uses the running process's.</param>
     public ComponentService(
         RequirementsManifest manifest,
         Func<CancellationToken, Task<CatalogDocument?>> catalogLoader,
@@ -68,7 +70,8 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         IReadOnlyDictionary<string, int>? requiredMajors = null,
         ComponentConsentContext? consent = null,
         AcquisitionOptions? options = null,
-        ILogger<ComponentService>? logger = null)
+        ILogger<ComponentService>? logger = null,
+        Func<string>? runtimeIdProvider = null)
     {
         _manifest = manifest ?? throw new ArgumentNullException(nameof(manifest));
         _catalogLoader = catalogLoader ?? throw new ArgumentNullException(nameof(catalogLoader));
@@ -82,6 +85,8 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         _consent = consent;
         _options = options ?? AcquisitionOptions.Default;
         _logger = logger;
+        _runtimeIdProvider = runtimeIdProvider
+            ?? (() => System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier);
     }
 
     /// <summary>
@@ -180,7 +185,8 @@ public sealed class ComponentService : IComponentService, IComponentLocator
                 "The component is required by this build but is not in the catalog." + why);
         }
 
-        var selection = ComponentResolver.SelectForAcquisition(requirement, entry, RequiredMajor(requirement.Id));
+        var selection = ComponentResolver.SelectForAcquisition(
+            requirement, entry, RequiredMajor(requirement.Id), _runtimeIdProvider());
         if (selection is null)
         {
             return PlannedUnavailable(requirement,
@@ -189,6 +195,9 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         }
 
         var (version, artefact) = selection.Value;
+        var architectureNote = ComponentResolver.RunsUnderRosetta(_runtimeIdProvider(), artefact.RuntimeId)
+            ? " The download is an x64 build that runs under Rosetta on this Mac."
+            : string.Empty;
         return new ComponentPlan(
             requirement.Id.Value,
             ComponentPlanState.WillDownload,
@@ -196,7 +205,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
             Application.ComponentOrigin.Managed,
             Path: null,
             artefact.Size,
-            $"Not installed; the catalog offers {version} ({FormatSize(artefact.Size)} to download).");
+            $"Not installed; the catalog offers {version} ({FormatSize(artefact.Size)} to download).{architectureNote}");
     }
 
     private static ComponentPlan PlannedUnavailable(ComponentRequirement requirement, string message)
@@ -319,7 +328,8 @@ public sealed class ComponentService : IComponentService, IComponentLocator
             return Unusable(requirement, "The component is required by this build but is not in the catalog." + why);
         }
 
-        var selection = ComponentResolver.SelectForAcquisition(requirement, entry, requiredMajor);
+        var selection = ComponentResolver.SelectForAcquisition(
+            requirement, entry, requiredMajor, _runtimeIdProvider());
         if (selection is null)
         {
             var majorNote = requiredMajor is { } major

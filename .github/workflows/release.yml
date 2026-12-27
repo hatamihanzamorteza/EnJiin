@@ -238,6 +238,7 @@ jobs:
           dotnet restore src/GameStudio.Desktop/GameStudio.Desktop.csproj
           for dir in publish/win-x64 publish/win-x64-sc publish/win-arm64; do
             if [ -d "$dir" ]; then
+              cp LICENSE "$dir/LICENSE.txt"
               bash scripts/release/third-party-notices.sh "$dir/THIRD-PARTY-NOTICES.txt"
               dotnet dotnet-CycloneDX src/GameStudio.Desktop/GameStudio.Desktop.csproj \
                 -rs -ed -ns -F Json -o "$dir" -fn sbom.json
@@ -287,6 +288,7 @@ jobs:
               "$dir/templates/packs/base.json",
               "$dir/templates/markdown/project_readme.md",
               "$dir/assets/enjiin-icon.png",
+              "$dir/LICENSE.txt",
               "$dir/THIRD-PARTY-NOTICES.txt",
               "$dir/sbom.json")) {
               if (-not (Test-Path $required)) {
@@ -366,6 +368,7 @@ jobs:
         run: |
           set -euo pipefail
           dotnet restore src/GameStudio.Desktop/GameStudio.Desktop.csproj
+          cp LICENSE publish/linux-x64/LICENSE.txt
           bash scripts/release/third-party-notices.sh publish/linux-x64/THIRD-PARTY-NOTICES.txt
           dotnet dotnet-CycloneDX src/GameStudio.Desktop/GameStudio.Desktop.csproj \
             -rs -ed -ns -F Json -o publish/linux-x64 -fn sbom.json
@@ -382,6 +385,7 @@ jobs:
             publish/linux-x64/templates/packs/base.json \
             publish/linux-x64/templates/markdown/project_readme.md \
             publish/linux-x64/assets/enjiin-icon.png \
+            publish/linux-x64/LICENSE.txt \
             publish/linux-x64/THIRD-PARTY-NOTICES.txt \
             publish/linux-x64/sbom.json; do
             [ -f "$required" ] || { echo "::error::Missing from the package: $required"; exit 1; }
@@ -449,6 +453,7 @@ jobs:
         run: |
           set -euo pipefail
           dotnet restore src/GameStudio.Desktop/GameStudio.Desktop.csproj
+          cp LICENSE "publish/${{ matrix.rid }}/LICENSE.txt"
           bash scripts/release/third-party-notices.sh "publish/${{ matrix.rid }}/THIRD-PARTY-NOTICES.txt"
           dotnet dotnet-CycloneDX src/GameStudio.Desktop/GameStudio.Desktop.csproj \
             -rs -ed -ns -F Json -o "publish/${{ matrix.rid }}" -fn sbom.json
@@ -465,6 +470,7 @@ jobs:
             "publish/${{ matrix.rid }}/templates/packs/base.json" \
             "publish/${{ matrix.rid }}/templates/markdown/project_readme.md" \
             "publish/${{ matrix.rid }}/assets/enjiin-icon.png" \
+            "publish/${{ matrix.rid }}/LICENSE.txt" \
             "publish/${{ matrix.rid }}/THIRD-PARTY-NOTICES.txt" \
             "publish/${{ matrix.rid }}/sbom.json"; do
             [ -f "$required" ] || { echo "::error::Missing from the package: $required"; exit 1; }
