@@ -30,18 +30,17 @@ public static class PostgresCluster
 
     /// <summary>
     /// Keeps the cluster's Unix-domain socket where this user can create
-    /// it. Several distributions - the Debian family, which the apt
-    /// packages and the CI runners use - compile PostgreSQL with
-    /// <c>/var/run/postgresql</c> as the default socket directory, a
-    /// location the server cannot write without root, so it never
-    /// starts. The socket goes into the data directory itself:
-    /// cluster-owned, already writable, one cluster per directory. The
-    /// pin is re-written whenever the directory moves - the upgrade's
-    /// swap renames the directory a configuration was pinned to, and a
-    /// stale path is as fatal as no pin at all.
-    /// Windows has no Unix sockets and gets no line (the setting is
-    /// simply unused there, but a line the platform does not know
-    /// would stop the server).
+    /// it, whatever the distribution compiled PostgreSQL for. Two
+    /// platform realities break the alternative:
+    /// Debian-family builds (the apt packages, the CI runners) default
+    /// their socket to <c>/var/run/postgresql</c> - a location without
+    /// root the server cannot write, so it never starts; and macOS caps a
+    /// socket path at 103 bytes, which a deep data directory (the macOS
+    /// temp tree is long) exceeds. The socket therefore goes to
+    /// <c>/tmp</c> - upstream's own default, writable on every Unix,
+    /// short, and stable across directory moves. Windows has no Unix
+    /// sockets and gets no line (a setting the platform does not
+    /// register would stop the server).
     /// </summary>
     /// <param name="dataDirectory">A cluster data directory this product created.</param>
     public static void EnsureWritableSocketDirectory(string dataDirectory)
@@ -53,22 +52,19 @@ public static class PostgresCluster
         }
 
         const string setting = "unix_socket_directories";
+        const string pinnedDirectory = "/tmp";
+        var pinned = $"{setting} = '{pinnedDirectory}'";
         var configurationPath = Path.Combine(dataDirectory, "postgresql.conf");
         if (!File.Exists(configurationPath))
         {
             return;
         }
 
-        // In postgresql.conf a single-quoted value escapes the
-        // backslash and the quote with a backslash.
-        var escaped = dataDirectory.Replace("\\", "\\\\").Replace("'", "\\'");
-        var pinned = $"{setting} = '{escaped}'";
-
         // initdb's fresh configuration carries the setting as a
         // COMMENTED sample line ("#unix_socket_directories = ..."): a
         // plain text search would always find it and never write the
         // pin. Only a line that actually sets the parameter counts -
-        // and only a line still pointing at this directory stays.
+        // and only the pinned directory stays.
         var lines = File.ReadAllLines(configurationPath);
         var active = lines.Where(
             line => line.TrimStart().StartsWith(setting, StringComparison.Ordinal)).ToList();
@@ -80,7 +76,7 @@ public static class PostgresCluster
         var kept = lines.Where(
             line => !line.TrimStart().StartsWith(setting, StringComparison.Ordinal)).ToList();
         kept.Add(string.Empty);
-        kept.Add("# Added by EnJiin: keep the Unix socket inside this cluster's own directory.");
+        kept.Add("# Added by EnJiin: keep the Unix socket short and writable.");
         kept.Add(pinned);
         File.WriteAllLines(configurationPath, kept);
     }

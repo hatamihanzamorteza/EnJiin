@@ -5,10 +5,12 @@ namespace GameStudio.Infrastructure.Tests;
 
 /// <summary>
 /// The cluster data-directory helper's rules. The socket-directory
-/// line exists because Debian-family PostgreSQL builds (the apt
-/// packages, the CI runners) default their Unix socket to a root-only
-/// directory, and the server never starts: the first run of the
-/// real-postgres proofs on ubuntu failed exactly there.
+/// pin exists for two platform realities: Debian-family PostgreSQL
+/// builds (the apt packages, the CI runners) default their Unix socket
+/// to a root-only directory, and macOS caps a socket path at 103
+/// bytes, which a deep data directory exceeds - the first run of the
+/// real-postgres proofs on ubuntu failed on the first, on macOS on the
+/// second.
 /// </summary>
 public sealed class PostgresClusterTests : IDisposable
 {
@@ -41,7 +43,7 @@ public sealed class PostgresClusterTests : IDisposable
     }
 
     [Fact]
-    public void The_socket_directory_is_pinned_into_the_cluster_configuration()
+    public void The_socket_is_pinned_to_a_short_writable_directory()
     {
         var dataDirectory = PostgresCluster.GetDataDirectory(_root);
         Directory.CreateDirectory(dataDirectory);
@@ -59,10 +61,7 @@ public sealed class PostgresClusterTests : IDisposable
         }
         else
         {
-            Assert.Contains(
-                $"unix_socket_directories = '{dataDirectory}'",
-                text,
-                StringComparison.Ordinal);
+            Assert.Contains("unix_socket_directories = '/tmp'", text, StringComparison.Ordinal);
         }
     }
 
@@ -71,9 +70,9 @@ public sealed class PostgresClusterTests : IDisposable
     {
         // initdb's fresh postgresql.conf carries the setting commented
         // out with the distribution's default ("/var/run/postgresql" on
-        // the Debian family - unwritable without root, which is the
-        // whole point of the pin). A plain text search for the setting
-        // name would always find the comment and never write anything.
+        // the Debian family - unwritable without root). A plain text
+        // search for the setting's name would always find the comment
+        // and never write anything.
         var dataDirectory = PostgresCluster.GetDataDirectory(_root);
         Directory.CreateDirectory(dataDirectory);
         var configuration = Path.Combine(dataDirectory, "postgresql.conf");
@@ -92,43 +91,35 @@ public sealed class PostgresClusterTests : IDisposable
         }
         else
         {
-            // The pin was written despite the commented sample, and the
-            // active line is ours.
             var text = File.ReadAllText(configuration);
-            Assert.Contains($"unix_socket_directories = '{dataDirectory}'", text, StringComparison.Ordinal);
+            Assert.Contains("unix_socket_directories = '/tmp'", text, StringComparison.Ordinal);
             Assert.Contains("#unix_socket_directories", text, StringComparison.Ordinal);
         }
     }
 
     [Fact]
-    public void A_stale_pin_from_a_moved_directory_is_re_written()
+    public void A_stale_pin_pointing_elsewhere_is_re_written()
     {
-        // The upgrade's swap renames the directory a configuration was
-        // pinned to ('cluster-upgrade' becomes 'cluster'): a pin to the
-        // old path is as fatal as no pin at all, so the next start must
-        // re-pin to where the directory lives now.
+        // A configuration pinned to some other directory (an older
+        // layout, a directory that moved) must be re-pinned, not
+        // trusted: a stale socket directory is as fatal as none.
         if (OperatingSystem.IsWindows())
         {
             return;
         }
 
-        var original = Path.Combine(_root, "database", "cluster-upgrade");
-        Directory.CreateDirectory(original);
+        var dataDirectory = PostgresCluster.GetDataDirectory(_root);
+        Directory.CreateDirectory(dataDirectory);
+        var configuration = Path.Combine(dataDirectory, "postgresql.conf");
         File.WriteAllText(
-            Path.Combine(original, "postgresql.conf"),
-            $"# the cluster\nunix_socket_directories = '{original}'\n");
+            configuration,
+            $"# the cluster\nunix_socket_directories = '{dataDirectory}'\n");
 
-        var moved = Path.Combine(_root, "database", "cluster");
-        Directory.CreateDirectory(moved);
-        File.Copy(
-            Path.Combine(original, "postgresql.conf"),
-            Path.Combine(moved, "postgresql.conf"));
+        PostgresCluster.EnsureWritableSocketDirectory(dataDirectory);
 
-        PostgresCluster.EnsureWritableSocketDirectory(moved);
-
-        var text = File.ReadAllText(Path.Combine(moved, "postgresql.conf"));
-        Assert.Contains($"unix_socket_directories = '{moved}'", text, StringComparison.Ordinal);
-        Assert.DoesNotContain($"unix_socket_directories = '{original}'", text, StringComparison.Ordinal);
+        var text = File.ReadAllText(configuration);
+        Assert.Contains("unix_socket_directories = '/tmp'", text, StringComparison.Ordinal);
+        Assert.DoesNotContain($"unix_socket_directories = '{dataDirectory}'", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -146,8 +137,6 @@ public sealed class PostgresClusterTests : IDisposable
             .Split("unix_socket_directories", StringSplitOptions.RemoveEmptyEntries).Length - 1;
         if (OperatingSystem.IsWindows())
         {
-            // No Unix sockets on Windows: the line is never written,
-            // and writing it would itself stop the server.
             Assert.Equal(0, count);
         }
         else
