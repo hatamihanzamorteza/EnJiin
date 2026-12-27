@@ -173,6 +173,7 @@ jobs:
           name: nightly-windows
           path: releases/*
           if-no-files-found: error
+          retention-days: 3
 
   pack-linux:
     name: pack linux (nightly)
@@ -233,6 +234,7 @@ jobs:
           name: nightly-linux
           path: releases/*
           if-no-files-found: error
+          retention-days: 3
 
   pack-macos:
     name: pack macos (nightly)
@@ -277,6 +279,7 @@ jobs:
           name: nightly-macos
           path: releases/*
           if-no-files-found: error
+          retention-days: 3
 
   publish:
     name: publish the nightly (keep the newest 7)

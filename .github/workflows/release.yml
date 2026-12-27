@@ -308,6 +308,7 @@ jobs:
           name: release-windows
           path: releases/*
           if-no-files-found: error
+          retention-days: 3
 
   pack-linux:
     name: pack linux
@@ -403,6 +404,7 @@ jobs:
           name: release-linux
           path: releases/*
           if-no-files-found: error
+          retention-days: 3
 
   pack-macos:
     name: pack macos (${{ matrix.arch }})
@@ -489,6 +491,7 @@ jobs:
           name: release-macos-${{ matrix.arch }}
           path: releases/*
           if-no-files-found: error
+          retention-days: 3
 
   catalog:
     name: build and sign the component catalog
@@ -561,6 +564,7 @@ jobs:
           name: release-catalog
           path: catalog/*
           if-no-files-found: error
+          retention-days: 3
 
   publish:
     name: checksums, SBOM, notices, provenance, GitHub release
