@@ -32,14 +32,11 @@ if (Test-Path $keyFile) {
 
 Write-Host 'Generating a new catalog signing key pair...'
 $keygen = (dotnet run --project (Join-Path $repoRoot 'tools/GameStudio.CatalogSigner') -- keygen) -join "`n"
-$public = [regex]::Match($keygen, '([0-9a-f]{64})').Groups[1].Value
-$matches = [regex]::Matches($keygen, '([0-9a-f]{64})')
-if ($matches.Count -lt 2) {
-    Write-Error 'The key generator did not print a usable key pair.'
-}
-$public = $matches[0].Value
-$private = $matches[$matches.Count - 1].Value
-if ($public -eq $private) {
+# Parsed by label, never by order: the generator prints the private
+# half first, and the order is not part of its contract.
+$public = [regex]::Match($keygen, 'Public key[^:]*:\s*([0-9a-f]{64})').Groups[1].Value
+$private = [regex]::Match($keygen, 'Private key[^:]*:\s*([0-9a-f]{64})').Groups[1].Value
+if ([string]::IsNullOrWhiteSpace($public) -or [string]::IsNullOrWhiteSpace($private) -or $public -eq $private) {
     Write-Error 'The key generator did not print a usable key pair.'
 }
 

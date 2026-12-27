@@ -38,8 +38,10 @@ fi
 
 echo "Generating a new catalog signing key pair..."
 keygen="$(dotnet run --project "$repo_root/tools/GameStudio.CatalogSigner" -- keygen)"
-public="$(printf '%s' "$keygen" | grep -oE '[0-9a-f]{64}' | head -1)"
-private="$(printf '%s' "$keygen" | grep -oE '[0-9a-f]{64}' | tail -1)"
+# Parsed by label, never by order: the generator prints the private
+# half first, and the order is not part of its contract.
+public="$(printf '%s' "$keygen" | grep -E 'Public key' | grep -oE '[0-9a-f]{64}')"
+private="$(printf '%s' "$keygen" | grep -E 'Private key' | grep -oE '[0-9a-f]{64}')"
 if [ -z "$public" ] || [ -z "$private" ] || [ "$public" = "$private" ]; then
   echo "The key generator did not print a usable key pair." >&2
   exit 1
