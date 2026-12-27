@@ -79,7 +79,16 @@ public sealed class PostgresClusterTests : IDisposable
 
         var count = File.ReadAllText(configuration)
             .Split("unix_socket_directories", StringSplitOptions.RemoveEmptyEntries).Length - 1;
-        Assert.Equal(1, count);
+        if (OperatingSystem.IsWindows())
+        {
+            // No Unix sockets on Windows: the line is never written,
+            // and writing it would itself stop the server.
+            Assert.Equal(0, count);
+        }
+        else
+        {
+            Assert.Equal(1, count);
+        }
     }
 
     [Fact]
