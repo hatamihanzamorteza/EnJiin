@@ -275,6 +275,25 @@ public sealed class RealManagedProvisionerTests(ITestOutputHelper output) : IDis
             range);
     }
 
+    /// <summary>
+    /// Runs a provisioning step and, when it fails, writes the
+    /// exception's captured process output to the test log before
+    /// rethrowing: a red run must show what initdb or pg_ctl actually
+    /// said, not swallow it inside the exception.
+    /// </summary>
+    private static async Task<T> WithProcessLogAsync<T>(Func<Task<T>> action, ITestOutputHelper output)
+    {
+        try
+        {
+            return await action();
+        }
+        catch (GameStudio.Application.ProvisioningException ex)
+        {
+            output.WriteLine(ex.Log ?? "(no process output captured)");
+            throw;
+        }
+    }
+
     [RealBinariesFact]
     public async Task The_full_lifecycle_runs_against_real_binaries()
     {
@@ -284,7 +303,8 @@ public sealed class RealManagedProvisionerTests(ITestOutputHelper output) : IDis
 
         var total = Stopwatch.StartNew();
         var provisionStopwatch = Stopwatch.StartNew();
-        var provisioned = await provisioner.ProvisionAsync(CancellationToken.None);
+        var provisioned = await WithProcessLogAsync(
+            () => provisioner.ProvisionAsync(CancellationToken.None), output);
         provisionStopwatch.Stop();
 
         try
@@ -340,7 +360,8 @@ public sealed class RealManagedProvisionerTests(ITestOutputHelper output) : IDis
             () => new ComponentLocation("postgresql", Path.GetDirectoryName(UpgradeSourceBin!)!, UpgradeSourceBin!, "16.4.0"),
             new FileSecretStore(_stateRoot),
             new SystemProcessRunner());
-        var provisioned = await sourceProvisioner.ProvisionAsync(CancellationToken.None);
+        var provisioned = await WithProcessLogAsync(
+            () => sourceProvisioner.ProvisionAsync(CancellationToken.None), output);
         await using (var context = new GameStudioDbContext(
             new DbContextOptionsBuilder<GameStudioDbContext>().UseNpgsql(provisioned.ConnectionString).Options))
         {

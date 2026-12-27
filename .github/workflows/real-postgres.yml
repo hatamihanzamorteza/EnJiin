@@ -18,6 +18,13 @@ name: real-postgres
 # Runs weekly, on demand, and from every release dry run and release.
 
 on:
+  # Runs the proof on this branch while it is under development
+  # (a broken pin once made this workflow silently unrunnable, and
+  # the failure only surfaced in a release dry run). Once the file
+  # exists on main, the schedule, dispatch and call paths cover
+  # everything and this push trigger can be dropped.
+  push:
+    branches: [phase3/first-run-and-proof]
   workflow_dispatch:
   schedule:
     # Weekly, Monday 04:17 UTC.
