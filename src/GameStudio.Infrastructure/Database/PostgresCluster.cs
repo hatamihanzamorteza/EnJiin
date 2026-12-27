@@ -56,8 +56,14 @@ public static class PostgresCluster
             return;
         }
 
-        var configuration = File.ReadAllText(configurationPath);
-        if (configuration.Contains(setting, StringComparison.Ordinal))
+        // initdb's fresh configuration carries the setting as a COMMENTED
+        // sample line ("#unix_socket_directories = '/var/run/postgresql'"):
+        // a plain text search would always find it and never write the pin
+        // - exactly how the first ubuntu run failed. Only a line that
+        // actually sets the parameter counts.
+        var alreadyPinned = File.ReadAllLines(configurationPath)
+            .Any(line => line.TrimStart().StartsWith(setting, StringComparison.Ordinal));
+        if (alreadyPinned)
         {
             return;
         }

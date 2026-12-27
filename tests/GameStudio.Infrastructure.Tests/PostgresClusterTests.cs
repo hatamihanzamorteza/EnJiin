@@ -67,6 +67,40 @@ public sealed class PostgresClusterTests : IDisposable
     }
 
     [Fact]
+    public void A_commented_sample_line_does_not_stop_the_pin()
+    {
+        // initdb's fresh postgresql.conf carries the setting commented
+        // out with the distribution's default ("/var/run/postgresql" on
+        // the Debian family - unwritable without root, which is the
+        // whole point of the pin). A plain text search for the setting
+        // name would always find the comment and never write anything.
+        var dataDirectory = PostgresCluster.GetDataDirectory(_root);
+        Directory.CreateDirectory(dataDirectory);
+        var configuration = Path.Combine(dataDirectory, "postgresql.conf");
+        File.WriteAllText(
+            configuration,
+            "# the cluster\n#unix_socket_directories = '/var/run/postgresql'\n");
+
+        PostgresCluster.EnsureWritableSocketDirectory(dataDirectory);
+
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.DoesNotContain(
+                "\nunix_socket_directories =",
+                File.ReadAllText(configuration),
+                StringComparison.Ordinal);
+        }
+        else
+        {
+            // The pin was written despite the commented sample, and the
+            // active line is ours.
+            var text = File.ReadAllText(configuration);
+            Assert.Contains($"unix_socket_directories = '{dataDirectory}'", text, StringComparison.Ordinal);
+            Assert.Contains("#unix_socket_directories", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void The_socket_directory_is_written_once_not_per_start()
     {
         var dataDirectory = PostgresCluster.GetDataDirectory(_root);
