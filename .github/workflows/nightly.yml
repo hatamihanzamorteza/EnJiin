@@ -299,19 +299,74 @@ jobs:
           find . -maxdepth 1 -type f ! -name checksums.txt -print0 | xargs -0 sha256sum > checksums.txt
           cat checksums.txt
 
-      - name: Publish the nightly pre-release
+      - name: Publish the nightly pre-release as a DRAFT
+        # A draft is invisible to nightly-channel clients; the
+        # verification step below runs against the draft's own asset
+        # URLs, and only a verified draft is un-drafted.
         if: ${{ needs.prepare.outputs.dry-run != 'true' }}
         run: |
           set -euo pipefail
           tag="nightly-${VERSION}"
           gh release create "$tag" release/* \
             --title "EnJiin Nightly $VERSION" \
-            --prerelease \
+            --prerelease --draft \
             --notes "Nightly build of EnJiin from $GITHUB_SHA. Automated; not for general use."
         env:
           GH_TOKEN: ${{ github.token }}
 
+      - name: Verify the nightly draft before anyone can see it
+        # Downloads every asset back from the release and checks the
+        # checksums and the feed files, exactly like the release
+        # pipeline's verification. A failure leaves the DRAFT for
+        # inspection; nightly clients keep the previous build.
+        if: ${{ needs.prepare.outputs.dry-run != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="nightly-${VERSION}"
+          rm -rf verify && mkdir verify && cd verify
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --clobber
+          echo "--- downloaded $(ls -1 | wc -l) asset(s) from the nightly draft"
+          sha256sum -c checksums.txt
+          python3 - <<'PY'
+          import json, os, sys, glob
+          problems = []
+          feeds = glob.glob('releases.*.json') + glob.glob('assets.*.json')
+          if not feeds:
+              problems.append('no Velopack feed files (releases.*.json) among the assets')
+          assets = set(os.listdir('.'))
+          for feed in feeds:
+              try:
+                  document = json.load(open(feed))
+              except Exception as error:
+                  problems.append(f'{feed} does not parse: {error}')
+                  continue
+              names = [entry.get('fileName') for entry in (document if isinstance(document, list) else document.get('assets', document.get('packages', []))) if isinstance(entry, dict) and entry.get('fileName')]
+              for name in names:
+                  if name not in assets:
+                      problems.append(f'{feed} references {name}, which is not an asset of this release')
+          if problems:
+              for problem in problems:
+                  print('::error::' + problem)
+              sys.exit(1)
+          print(f'feed check passed: {len(feeds)} feed file(s), every referenced package exists')
+          PY
+
+      - name: Un-draft the verified nightly
+        if: ${{ needs.prepare.outputs.dry-run != 'true' }}
+        run: |
+          set -euo pipefail
+          gh release edit "nightly-${VERSION}" --repo "$GITHUB_REPOSITORY" --draft=false
+          echo "The nightly $VERSION is published."
+        env:
+          GH_TOKEN: ${{ github.token }}
+
       - name: Keep only the newest 7 nightlies
+        # Counts every pre-release whose tag starts with "nightly-",
+        # including the legacy nightly-0.1.1-nightly.5 (built before the
+        # production signing key existed); it is deleted once newer
+        # nightlies push it out of the newest 7.
         if: ${{ needs.prepare.outputs.dry-run != 'true' }}
         run: |
           set -euo pipefail
@@ -322,6 +377,7 @@ jobs:
             | python3 -c "import json,sys; tags=json.load(sys.stdin); print('\n'.join(tags))")
           keep=7
           total=${#nightlies[@]}
+          echo "nightly releases present: ${nightlies[@]}"
           if (( total > keep )); then
             for tag in "${nightlies[@]:0:$((total - keep))}"; do
               echo "Deleting old nightly $tag"

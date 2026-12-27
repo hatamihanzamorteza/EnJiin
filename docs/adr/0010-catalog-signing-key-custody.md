@@ -58,3 +58,28 @@ preparation, including storage of the private key.
   and shipping a release recovers.
 - The e2e update tests (Phase 3) deliberately use **throwaway** key
   pairs pinned through the machine policy, never this production key.
+
+## Amendment (2026-12-27): the owner-held key
+
+The first pair was machine-generated and its private half existed only
+as the repository secret - no backup anywhere, so one lost repository
+secret would mean the catalog can never be signed again. The decision
+is amended:
+
+- **Recommended before the first public release**: the owner rotates to
+  an owner-held, backed-up key with
+  `scripts/release/rotate-catalog-key.sh` (or the `.ps1` twin). The
+  ceremony generates a fresh pair, proves it with a sign-and-verify
+  self test, writes the private half to an owner-only file in a
+  folder the owner chooses (never printed, never committed), sets the
+  repository secret through the authenticated `gh` CLI (or prints the
+  exact manual steps), and updates
+  `ProductInfo.CatalogPublicKey` in the working tree for the owner to
+  commit through a pull request.
+- **The owner stores an encrypted backup of the private key file** (a
+  password manager is ideal). Without a backup, a lost machine means
+  the feed can never be rotated again.
+- The rotation procedure above (the simple no-tooling path) remains
+  valid as a fallback; the ceremony script is the supported path
+  because it cannot print the key and self-tests before changing
+  anything.

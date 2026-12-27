@@ -629,14 +629,20 @@ jobs:
         if: ${{ github.event.repository.private }}
         run: echo "::notice::Build provenance attestation is unavailable for private repositories; skipped (never fails the release)."
 
-      - name: Publish the GitHub release
-        if: ${{ needs.prepare.outputs.dry-run != 'true' }}
+      - name: Publish the GitHub release as a DRAFT
+        # A draft is invisible to clients: the update feed, the catalog
+        # URL and the releases page do not serve a draft's assets. The
+        # verification step below runs against the draft's own final
+        # asset URLs; only when everything verifies is the draft
+        # un-drafted. A workflow_dispatch dry run (no tag was pushed)
+        # skips this entirely, exactly like before.
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.prepare.outputs.dry-run != 'true' }}
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: v${{ env.VERSION }}
           name: EnJiin ${{ env.VERSION }}
           prerelease: ${{ needs.prepare.outputs.is-prerelease == 'true' }}
-          draft: false
+          draft: true
           generate_release_notes: true
           files: release/*
           body: |
@@ -648,8 +654,126 @@ jobs:
             - `component-catalog.json` and `.sig` drive component provisioning on first run.
             - See `checksums.txt`, `sbom.json` and `THIRD-PARTY-NOTICES.txt`.
 
-      - name: Dry run summary
-        if: ${{ needs.prepare.outputs.dry-run == 'true' }}
+      - name: Publish the DRY-RUN release as a draft (verified, then deleted)
+        # The dry-run rehearsal (an ephemeral v*-dryrun.N tag): the same
+        # draft, the same verification, then the draft and the tag are
+        # deleted so nothing user-visible ever exists.
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.prepare.outputs.dry-run == 'true' }}
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: EnJiin ${{ env.VERSION }} (dry run)
+          prerelease: true
+          draft: true
+          files: release/*
+          body: |
+            Dry-run build of EnJiin ${{ env.VERSION }} - verified, then deleted.
+
+      - name: Verify the release from its final URLs (before anything can see it)
+        # Downloads every asset back from the release itself and checks:
+        # checksums.txt covers every asset byte for byte; the catalog
+        # signature verifies against the key embedded in the build; the
+        # Velopack feed files parse and name packages that exist among
+        # the assets. A failure leaves the DRAFT for inspection - users
+        # never see it.
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          rm -rf verify && mkdir verify && cd verify
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --clobber
+          echo "--- downloaded $(ls -1 | wc -l) asset(s) from the release"
+
+          # 1. Every asset matches checksums.txt byte for byte.
+          sha256sum -c checksums.txt
+
+          # 2. The catalog signature verifies against the key embedded
+          #    in this build. A dry run without the signing secret has
+          #    no signature at all (the sign step logs a notice and
+          #    continues); that rehearsal skips this check, a real
+          #    release never can - the catalog job already failed the
+          #    pipeline in that case.
+          if [ ! -f component-catalog.json.sig ]; then
+            if [ "$DRY_RUN" == "true" ]; then
+              echo "::notice::Dry run: the catalog is unsigned (no signing secret); the signature check is skipped."
+            else
+              echo "::error::The release carries no catalog signature."
+              exit 1
+            fi
+          else
+            key=$(grep -o 'CatalogPublicKey = "[0-9a-f]\{64\}"' \
+              ../src/GameStudio.Desktop/ProductInfo.cs | grep -o '[0-9a-f]\{64\}')
+            dotnet run --project ../tools/GameStudio.CatalogSigner -- \
+              verify component-catalog.json component-catalog.json.sig --public-key "$key"
+          fi
+
+          # 3. The Velopack feed files parse and point at packages that
+          #    exist among the assets.
+          python3 - <<'PY'
+          import json, os, sys, glob
+          problems = []
+          feeds = glob.glob('releases.*.json') + glob.glob('assets.*.json')
+          if not feeds:
+              problems.append('no Velopack feed files (releases.*.json) among the assets')
+          assets = set(os.listdir('.'))
+          for feed in feeds:
+              try:
+                  document = json.load(open(feed))
+              except Exception as error:
+                  problems.append(f'{feed} does not parse: {error}')
+                  continue
+              names = [entry.get('fileName') for entry in (document if isinstance(document, list) else document.get('assets', document.get('packages', []))) if isinstance(entry, dict) and entry.get('fileName')]
+              for name in names:
+                  if name not in assets:
+                      problems.append(f'{feed} references {name}, which is not an asset of this release')
+          if problems:
+              for problem in problems:
+                  print('::error::' + problem)
+              sys.exit(1)
+          print(f'feed check passed: {len(feeds)} feed file(s), every referenced package exists')
+          PY
+
+          echo "release verification passed; the draft is complete."
+
+      - name: Un-draft the release (users can see it now)
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.prepare.outputs.dry-run != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false
+          echo "The release v$VERSION is public."
+
+      - name: Verify the public redirect URL (public repositories)
+        # The client's default catalog URL goes through
+        # releases/latest/download/component-catalog.json; after
+        # un-drafting, that redirect must serve the catalog. On a
+        # private repository it answers 404 (handled quietly by every
+        # client), so the step logs a notice instead of failing.
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.prepare.outputs.dry-run != 'true' }}
+        run: |
+          set -euo pipefail
+          url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/component-catalog.json"
+          code=$(curl -s -o /tmp/catalog-redirect.json -w '%{http_code}' -L "$url" || true)
+          if [ "$code" = "200" ]; then
+            echo "releases/latest/download/component-catalog.json resolves ($(( $(wc -c < /tmp/catalog-redirect.json) )) bytes)."
+          else
+            echo "::notice::The public catalog URL answers $code (a private repository answers 404; every client treats that as 'feed unavailable'). Re-run this check after making the repository public."
+          fi
+
+      - name: Delete the dry-run draft and its ephemeral tag
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.prepare.outputs.dry-run == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          echo "The dry-run draft was verified and deleted; the ephemeral tag is gone."
+
+      - name: Dry run summary (workflow_dispatch, no release created)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: |
           echo "::notice::Dry run complete - nothing was published. Artifacts are attached to this workflow run:"
           ls -la release | head -40

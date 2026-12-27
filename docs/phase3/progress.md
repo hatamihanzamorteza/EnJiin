@@ -339,6 +339,61 @@ and the DatabaseChoicePersister tests.
   green locally (639 tests, 6 real-server ones skipped without a
   server).
 
+## P4 - the release rehearsal and the safety net
+
+- **The owner key ceremony** (`scripts/release/rotate-catalog-key.sh`
+  and the `.ps1` twin): the private half of the production signing key
+  existed only as the repository secret - no backup anywhere, so one
+  lost secret would mean the catalog can never be signed again. The
+  ceremony gives the owner the full rotation in one command: a fresh
+  Ed25519 pair, a sign-and-verify self test before anything changes,
+  the private half written to an owner-only file in a folder of their
+  choosing (never printed, never committed), the repository secret
+  updated through the authenticated `gh` CLI (or the exact manual
+  steps when `gh` is absent), and `ProductInfo.CatalogPublicKey`
+  updated in the working tree for the owner to commit through a pull
+  request. ADR 0010 is amended with the owner-held-key decision and
+  the encrypted-backup instruction; the runbook points at the ceremony
+  as the supported path before the first public release.
+- **The preflight** (`scripts/release-preflight.sh` / `.ps1`): the
+  plain-language PASS/FAIL list a release deserves - the catalog key
+  is not the placeholder, the signing secret exists, code signing is
+  configured (or it says plainly that Windows will warn about
+  unsigned builds), the repository visibility versus the update feed,
+  the licence, the CHANGELOG entry and version format, a clean working
+  tree, and CI green on the commit about to be tagged.
+- **Draft-verify-publish**: a GitHub release is now created as a
+  DRAFT first - invisible to every client, feed and catalog URL -
+  then verified from its own asset URLs before it is un-drafted:
+  every asset re-downloaded and matched against checksums.txt byte
+  for byte; the catalog signature verified against the public key
+  embedded in the build (CatalogSigner grew a `verify` command with
+  `--public-key <hex|keyfile>`, exercised against good keys, wrong
+  keys and tampered catalogs); the Velopack feed files parsed and
+  every referenced package confirmed to exist among the assets. A
+  failure leaves the DRAFT for inspection - users never see it.
+- **The dry-run rehearsal** (an ephemeral `v*-dryrun.N` tag, or
+  workflow_dispatch): the same draft, the same verification, then the
+  draft and the tag are deleted so nothing user-visible ever exists;
+  a dry run without the signing secret skips the signature check with
+  a notice instead of failing, exactly like the sign step itself.
+- **Nightly**: the same draft-verify-undraft flow, and the retention
+  step now counts every pre-release tagged `nightly-*` - the legacy
+  `nightly-0.1.1-nightly.5` (built before the production signing key
+  existed) is deleted once newer nightlies push it out of the newest
+  7 instead of surviving forever.
+- **The beta rehearsal** (runbook): tag beta.1, install on a clean
+  machine, run the first run, switch the channel to Beta, tag beta.2,
+  confirm the update keeps the downloaded components, and only then
+  tag the stable release.
+- Verified locally: the solution builds with zero warnings, all suites
+  green (634 tests; the 6 real-server proofs skip without a server),
+  `dotnet format --verify-no-changes` clean, and the workflow YAML
+  plus every embedded verification script parse. (The three local
+  headless-run failures seen first were the wizard's own free-space
+  guard refusing a full sandbox disk - the same guard the wizard
+  ships - not a regression; they pass with the disk freed.)
+
 ## Decisions this far (owner can override)
 
 - ADR 0012: `--first-run --accept-defaults` runs the wizard's own view
@@ -360,8 +415,8 @@ and the DatabaseChoicePersister tests.
 
 ## Next in this branch
 
-P3 (Settings completion), P4 (release preflight and the draft-publish
-rehearsal), P5 (the ADR for the directory model, the macOS/Linux
-catalog questions, branding docs, licence notices) - each with CI green
-on all three OSes and its evidence recorded here.
+P5 (the ADR for the directory model, the macOS/Linux catalog questions,
+branding docs, licence notices, triaging Dependabot PR #2), then the
+quality audit - each with CI green on all three OSes and its evidence
+recorded here.
 
