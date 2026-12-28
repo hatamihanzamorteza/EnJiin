@@ -155,13 +155,13 @@ jobs:
         run: >
           dotnet publish src/GameStudio.Desktop/GameStudio.Desktop.csproj
           -c Release -r linux-x64 --self-contained true
-          -p:MinVerVersionOverride=0.0.0-smoke.$GITHUB_RUN_NUMBER
+          -p:MinVerVersionOverride=0.0.$GITHUB_RUN_NUMBER-smoke
           -o publish/linux-x64
 
       - name: Pack linux-smoke (the same pack script the channel uses)
         run: |
           chmod +x scripts/release/pack-linux.sh
-          scripts/release/pack-linux.sh "0.0.0-smoke.$GITHUB_RUN_NUMBER" "linux-smoke" publish/linux-x64 releases "" ""
+          scripts/release/pack-linux.sh "0.0.$GITHUB_RUN_NUMBER-smoke" "linux-smoke" publish/linux-x64 releases "" ""
 
       - name: Run the packaged-GUI smoke test
         run: bash scripts/smoke/linux.sh releases
@@ -198,14 +198,14 @@ jobs:
         run: >
           dotnet publish src/GameStudio.Desktop/GameStudio.Desktop.csproj
           -c Release -r win-x64 --self-contained false
-          -p:MinVerVersionOverride="0.0.0-smoke.$env:GITHUB_RUN_NUMBER"
+          -p:MinVerVersionOverride="0.0.$env:GITHUB_RUN_NUMBER-smoke"
           -o publish/win-x64
 
       - name: Pack win-smoke (the same pack script and prerequisites the channel uses)
         shell: pwsh
         run: >
           powershell -File scripts/release/pack-windows.ps1
-          -Version "0.0.0-smoke.$env:GITHUB_RUN_NUMBER"
+          -Version "0.0.$env:GITHUB_RUN_NUMBER-smoke"
           -Channel "win-smoke"
           -PackDir publish/win-x64
           -OutputDir releases
@@ -253,13 +253,13 @@ jobs:
         run: >
           dotnet publish src/GameStudio.Desktop/GameStudio.Desktop.csproj
           -c Release -r osx-arm64 --self-contained true
-          -p:MinVerVersionOverride=0.0.0-smoke.$GITHUB_RUN_NUMBER
+          -p:MinVerVersionOverride=0.0.$GITHUB_RUN_NUMBER-smoke
           -o publish/osx-arm64
 
       - name: Pack osx-arm64-smoke (the same pack script the channel uses)
         run: |
           chmod +x scripts/release/pack-macos.sh
-          scripts/release/pack-macos.sh "0.0.0-smoke.$GITHUB_RUN_NUMBER" "osx-arm64-smoke" "publish/osx-arm64" "releases" "" ""
+          scripts/release/pack-macos.sh "0.0.$GITHUB_RUN_NUMBER-smoke" "osx-arm64-smoke" "publish/osx-arm64" "releases" "" ""
 
       - name: Run the packaged-GUI smoke test
         run: bash scripts/smoke/macos.sh releases
