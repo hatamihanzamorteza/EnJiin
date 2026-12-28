@@ -1,7 +1,7 @@
 using GameStudio.Application;
 using GameStudio.Domain;
 using GameStudio.SharedKernel;
-using Platform = GameStudio.Domain.Platform;
+using GamePlatform = GameStudio.Domain.Platform;
 
 namespace GameStudio.UI.Tests;
 
@@ -43,7 +43,7 @@ internal static class TestDtos
             VisualStyle.Stylized,
             "Teenagers and adults",
             "1080p at 60 FPS",
-            [Platform.Windows, Platform.Linux],
+            [GamePlatform.Windows, GamePlatform.Linux],
             Now,
             DisplayName,
             Now,

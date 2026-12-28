@@ -56,6 +56,33 @@ public class ComponentResolverTests : IDisposable
     }
 
     /// <summary>
+    /// A catalog entry whose artefacts name their runtime identifiers
+    /// explicitly, for the cross-architecture selection cases.
+    /// </summary>
+    private static CatalogEntry RidCatalogEntry(params (string Version, string RuntimeId)[] versions)
+    {
+        var catalogVersions = versions.Select(pair => new CatalogVersion(
+            ComponentVersion.Parse(pair.Version),
+            "PostgreSQL Licence",
+            [new CatalogArtefact(
+                pair.RuntimeId,
+                "https://downloads.example/postgres.zip",
+                [],
+                new string('a', 64),
+                1024,
+                ArchiveType.Zip,
+                "bin/postgres")],
+            new Dictionary<string, DetectRule>(StringComparer.Ordinal),
+            HealthCheck: null)).ToList();
+
+        return new CatalogEntry(
+            ComponentId.Parse("postgresql"),
+            ComponentKind.Service,
+            "Database engine",
+            catalogVersions);
+    }
+
+    /// <summary>
     /// An artefact for the platform the test is running on, so the same
     /// data resolves on Windows, Linux and macOS runners alike.
     /// </summary>
@@ -369,6 +396,92 @@ public class ComponentResolverTests : IDisposable
         var selected = ComponentResolver.SelectArtefact(artefacts);
 
         Assert.Null(selected);
+    }
+
+    [Fact]
+    public void SelectArtefact_serves_an_x64_artefact_to_an_arm64_Mac_under_Rosetta()
+    {
+        // The only macOS PostgreSQL binaries anyone publishes are x64;
+        // macOS runs them through Rosetta 2, so the arm64 Mac still gets
+        // the managed download instead of falling back to discovery.
+        var artefacts = new List<CatalogArtefact>
+        {
+            new("osx-x64", "https://x/a", [], new string('a', 64), 10, ArchiveType.Raw, "postgres"),
+        };
+
+        var selected = ComponentResolver.SelectArtefact(artefacts, runtimeIdentifier: "osx-arm64");
+
+        Assert.NotNull(selected);
+        Assert.Equal("osx-x64", selected!.RuntimeId);
+    }
+
+    [Fact]
+    public void SelectArtefact_prefers_the_native_arm64_artefact_over_the_Rosetta_fallback()
+    {
+        var artefacts = new List<CatalogArtefact>
+        {
+            new("osx-x64", "https://x/a", [], new string('a', 64), 10, ArchiveType.Raw, "postgres"),
+            new("osx-arm64", "https://x/b", [], new string('b', 64), 10, ArchiveType.Raw, "postgres"),
+        };
+
+        var selected = ComponentResolver.SelectArtefact(artefacts, runtimeIdentifier: "osx-arm64");
+
+        Assert.NotNull(selected);
+        Assert.Equal("osx-arm64", selected!.RuntimeId);
+    }
+
+    [Fact]
+    public void SelectArtefact_never_falls_across_architectures_on_Linux()
+    {
+        // x64 Linux binaries do not run on arm64 Linux; an arm64 Linux
+        // machine falls back to discovery and offline import instead.
+        var artefacts = new List<CatalogArtefact>
+        {
+            new("linux-x64", "https://x/a", [], new string('a', 64), 10, ArchiveType.Raw, "postgres"),
+        };
+
+        var selected = ComponentResolver.SelectArtefact(artefacts, runtimeIdentifier: "linux-arm64");
+
+        Assert.Null(selected);
+    }
+
+    [Fact]
+    public void SelectArtefact_never_falls_across_architectures_on_Windows()
+    {
+        // The x64 emulation on Windows-arm64 is unproven for a service
+        // component; the decision (ADR 0016) keeps those machines on
+        // discovery and offline import.
+        var artefacts = new List<CatalogArtefact>
+        {
+            new("win-x64", "https://x/a", [], new string('a', 64), 10, ArchiveType.Raw, "postgres"),
+        };
+
+        var selected = ComponentResolver.SelectArtefact(artefacts, runtimeIdentifier: "win-arm64");
+
+        Assert.Null(selected);
+    }
+
+    [Fact]
+    public void SelectForAcquisition_downloads_the_x64_build_for_an_arm64_Mac()
+    {
+        var entry = RidCatalogEntry(
+            ("17.5.0", "osx-x64"));
+
+        var selection = ComponentResolver.SelectForAcquisition(
+            _requirement, entry, runtimeIdentifier: "osx-arm64");
+
+        Assert.NotNull(selection);
+        Assert.Equal("osx-x64", selection!.Value.Artefact.RuntimeId);
+    }
+
+    [Fact]
+    public void RunsUnderRosetta_names_exactly_the_apple_silicon_case()
+    {
+        Assert.True(ComponentResolver.RunsUnderRosetta("osx-arm64", "osx-x64"));
+        Assert.False(ComponentResolver.RunsUnderRosetta("osx-arm64", "osx-arm64"));
+        Assert.False(ComponentResolver.RunsUnderRosetta("osx-x64", "osx-x64"));
+        Assert.False(ComponentResolver.RunsUnderRosetta("linux-musl-x64", "linux-x64"));
+        Assert.False(ComponentResolver.RunsUnderRosetta("win-arm64", "win-x64"));
     }
 
     /// <inheritdoc />

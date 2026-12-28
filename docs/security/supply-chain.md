@@ -29,6 +29,19 @@ archives the catalog points at. Each has a distinct trust chain.
    lives only as the repository secret `CATALOG_SIGNING_KEY` (CI) plus
    the owner's offline backup; it is never committed, logged or
    shipped.
+   - *Feed source restriction:* a catalog URL configured through the
+     policy or `ENJIIN_COMPONENT_CATALOG_URL` must be **HTTPS**, or
+     plain HTTP bound to the machine's loopback interface (the local
+     test feed). Plain HTTP to a remote host, `file:` and `ftp:` are
+     refused - a URL the owner did not secure is treated as no feed,
+     never silently replaced by the default.
+   - *Anti-rollback:* a machine that already holds version N of a
+     component never installs anything older from a catalog - even a
+     correctly signed one. A stale or hostile feed offering last
+     year's version cannot become this machine's working component;
+     repairing the exact installed version still passes, and a real
+     downgrade goes through removing the newer installation first
+     (Settings > Storage) so it is an explicit act.
 3. **Component archives.** Every artefact in the catalog carries an
    exact size and SHA-256; downloads that do not match are deleted,
    not retried. Extraction is traversal-safe (dot-dot, absolute paths,
@@ -53,10 +66,11 @@ archives the catalog points at. Each has a distinct trust chain.
 
 ## Known limitations (stated, not hidden)
 
-- The current catalog signing key is a placeholder (all zero) - the
-  fail-closed state until the owner generates the real pair (see the
-  release runbook). In that state no catalog is trusted, so no
-  component downloads happen.
+- The catalog signing key pair is real (ADR 0010): the public key is
+  embedded in `ProductInfo.CatalogPublicKey`, the private key lives
+  only as the `CATALOG_SIGNING_KEY` repository secret. Compromise of
+  the repository secret equals compromise of catalog authenticity;
+  rotating the pair and shipping a release recovers.
 - Windows/macOS packages are unsigned until the owner configures code
   signing; unsigned builds are labelled.
 - Build provenance is unavailable while the repository is private.

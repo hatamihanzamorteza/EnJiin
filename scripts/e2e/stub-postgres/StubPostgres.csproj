@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The tool is published four times, once per PostgreSQL executable
+         name (postgres, initdb, pg_ctl, psql; -p:AssemblyName=... at
+         publish time); the apphost of each name boots its own dll from
+         the same directory. -->
+    <AssemblyName>postgres</AssemblyName>
+    <RootNamespace>GameStudio.E2eStubPostgres</RootNamespace>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- The version the binaries report, as assembly metadata (MinVer
+         owns the version properties repo-wide, so this travels under
+         its own name); republished per catalog version
+         (-p:StubPostgresVersion=17.13.0 at publish time). -->
+    <StubPostgresVersion>17.12.0</StubPostgresVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>StubPostgresVersion</_Parameter1>
+      <_Parameter2>$(StubPostgresVersion)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+</Project>

@@ -4,7 +4,7 @@
     {
       "id": "postgresql",
       "kind": "service",
-      "range": ">=16.4",
+      "range": ">=17.0 <18",
       "required": true,
       "condition": "managed-database",
       "description": "The database that stores projects, characters and world entries. The managed local instance runs it without any setup; only needed when the managed database is selected.",

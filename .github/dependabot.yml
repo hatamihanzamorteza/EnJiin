@@ -16,6 +16,18 @@ updates:
         patterns:
           - 'Avalonia*'
           - 'CommunityToolkit.*'
+    # The product stays on the .NET LTS line (ADR 0008), so the
+    # Microsoft major-version waves (the .NET 11 extensions, and so
+    # on) are ignored until the platform review adopts the next LTS.
+    # Patch and minor bumps keep flowing. Remove the ignore block as
+    # part of the next platform upgrade.
+    ignore:
+      - dependency-name: 'Microsoft.Extensions.*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'Microsoft.EntityFrameworkCore.*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'Microsoft.AspNetCore.*'
+        update-types: ['version-update:semver-major']
     open-pull-requests-limit: 10
     labels:
       - dependencies

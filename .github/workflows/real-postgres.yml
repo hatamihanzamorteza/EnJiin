@@ -1,0 +1,209 @@
+name: real-postgres
+
+# The real-server proofs that stay out of the per-push CI to keep it
+# fast (they download hundreds of megabytes and run real clusters):
+#
+# - ubuntu: the EF migrations against a real PostgreSQL 17 service
+#   container (from empty, repeat no-op, the guarded migrator's backup
+#   and newer-schema refusal, repository round trips), the managed
+#   provisioner lifecycle against the apt PostgreSQL 17 binaries
+#   (initdb, start, role, database, migrations, write/read, clean stop,
+#   with timings), and the real 16 -> 17 database upgrade flow.
+# - windows: the managed provisioner against the REAL EDB 17.12
+#   archive the catalog names, downloaded and hash-verified against the
+#   built catalog (the same archive a user's first run would install).
+# - macos: the same real archive for osx-x64 running under Rosetta 2 on
+#   the arm64 runner - the evidence for the Apple-silicon question.
+#
+# Runs weekly, on demand, and from every release dry run and release.
+
+on:
+  # Runs the proof on this branch while it is under development
+  # (a broken pin once made this workflow silently unrunnable, and
+  # the failure only surfaced in a release dry run). Once the file
+  # exists on main, the schedule, dispatch and call paths cover
+  # everything and this push trigger can be dropped.
+  push:
+    branches: [phase3/first-run-and-proof]
+  workflow_dispatch:
+  schedule:
+    # Weekly, Monday 04:17 UTC.
+    - cron: '17 4 * * 1'
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  ubuntu:
+    name: real PostgreSQL (ubuntu, service container + apt binaries)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      ENJIIN_TEST_POSTGRES: 'Host=127.0.0.1;Port=5432;Username=postgres;Password=postgres;Database=postgres'
+      ENJIIN_TEST_POSTGRES_BIN: /usr/lib/postgresql/17/bin
+      ENJIIN_TEST_PG_DUMP: /usr/lib/postgresql/17/bin/pg_dump
+      ENJIIN_TEST_POSTGRES_UPGRADE_SOURCE_BIN: /usr/lib/postgresql/16/bin
+      ENJIIN_TEST_POSTGRES_UPGRADE_TARGET_BIN: /usr/lib/postgresql/17/bin
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install PostgreSQL 16 and 17 from the PGDG repository
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-17
+          # The provisioner creates private clusters; the distribution
+          # clusters are never touched. Stopping them keeps the ports of
+          # this job clean.
+          sudo pg_ctlcluster 16 main stop || true
+          sudo pg_ctlcluster 17 main stop || true
+
+      - name: Run the real-server tests
+        run: >
+          dotnet test tests/GameStudio.Infrastructure.Tests -c Release --nologo
+          --logger "console;verbosity=normal"
+
+  windows-real-archive:
+    name: real EDB archive (windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      ENJIIN_TEST_POSTGRES_BIN: ${{ github.workspace }}\real-postgres\pgsql\bin
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Download the real archive the catalog names and verify its hash
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sources = Get-Content tools/GameStudio.CatalogBuilder/catalog-sources.json -Raw | ConvertFrom-Json
+          $entry = $sources.sources | Where-Object { $_.id -eq 'postgresql' }
+          $artefact = $entry.artefacts | Where-Object { $_.runtimeId -eq 'win-x64' }
+          if (-not $artefact) { throw 'the catalog sources name no win-x64 PostgreSQL artefact' }
+
+          New-Item -ItemType Directory -Force -Path real-postgres | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'edb-postgres.zip'
+          Invoke-WebRequest -Uri $artefact.url -OutFile $zip
+          $downloaded = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          Write-Host "downloaded $($artefact.version) from $($artefact.url): sha256 $downloaded, $((Get-Item $zip).Length) bytes"
+
+          # Build the catalog from the same sources into the runner's
+          # cache directory: its recorded hash is what every user's first
+          # run verifies against, so the archive under test must match
+          # it byte for byte.
+          $verify = Join-Path $env:RUNNER_TEMP 'catalog-verify'
+          New-Item -ItemType Directory -Force -Path $verify | Out-Null
+          dotnet run --project tools/GameStudio.CatalogBuilder -- `
+              --sources tools/GameStudio.CatalogBuilder/catalog-sources.json `
+              --manifest src/GameStudio.Desktop/components.manifest.json `
+              --output (Join-Path $verify 'catalog.json') `
+              --cache (Join-Path $verify 'cache') | Write-Host
+          if ($LASTEXITCODE -ne 0) { throw 'the catalog builder failed' }
+          $catalog = Get-Content (Join-Path $verify 'catalog.json') -Raw | ConvertFrom-Json
+          $catalogued = ($catalog.components[0].versions |
+              Where-Object { $_.version -eq $entry.version }).artefacts |
+              Where-Object { $_.runtimeId -eq 'win-x64' }
+          Write-Host "the catalog records sha256 $($catalogued.sha256)"
+          if ($catalogued.sha256 -ne $downloaded) {
+              throw "the downloaded archive hash $downloaded does not match the catalog's $($catalogued.sha256)"
+          }
+
+          Expand-Archive -LiteralPath $zip -DestinationPath real-postgres
+          if (-not (Test-Path $env:ENJIIN_TEST_POSTGRES_BIN\postgres.exe)) {
+              throw "the archive did not extract postgres.exe into $env:ENJIIN_TEST_POSTGRES_BIN"
+          }
+          Write-Host "real binaries ready under $env:ENJIIN_TEST_POSTGRES_BIN"
+
+      - name: Run the real-binary tests
+        run: >
+          dotnet test tests/GameStudio.Infrastructure.Tests -c Release --nologo
+          --filter "FullyQualifiedName~RealManagedProvisionerTests"
+          --logger "console;verbosity=normal"
+
+  macos-rosetta:
+    name: real EDB archive under Rosetta (macos arm64)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      ENJIIN_TEST_POSTGRES_BIN: ${{ github.workspace }}/real-postgres/pgsql/bin
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install Rosetta 2 (the catalog's osx artefact is x64-only)
+        run: softwareupdate --install-rosetta --agree-to-license
+
+      - name: Download the real osx-x64 archive the catalog names
+        run: |
+          set -euo pipefail
+          url=$(python3 -c "
+          import json
+          sources = json.load(open('tools/GameStudio.CatalogBuilder/catalog-sources.json'))
+          entry = [s for s in sources['sources'] if s['id'] == 'postgresql'][0]
+          print([a for a in entry['artefacts'] if a['runtimeId'] == 'osx-x64'][0]['url'])
+          ")
+          echo "downloading $url"
+          mkdir -p real-postgres
+          curl -fsSL -o "$RUNNER_TEMP/edb-postgres.zip" "$url"
+          shasum -a 256 "$RUNNER_TEMP/edb-postgres.zip"
+          unzip -q "$RUNNER_TEMP/edb-postgres.zip" -d real-postgres
+          test -x "$ENJIIN_TEST_POSTGRES_BIN/postgres" \
+            || { echo "the archive did not extract postgres into $ENJIIN_TEST_POSTGRES_BIN"; exit 1; }
+          file "$ENJIIN_TEST_POSTGRES_BIN/postgres"
+
+      - name: Run the real-binary lifecycle under Rosetta
+        run: >
+          dotnet test tests/GameStudio.Infrastructure.Tests -c Release --nologo
+          --filter "FullyQualifiedName~RealManagedProvisionerTests.The_full_lifecycle"
+          --logger "console;verbosity=normal"

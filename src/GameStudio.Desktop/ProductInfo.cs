@@ -23,13 +23,14 @@ public static class ProductInfo
 
     /// <summary>
     /// The hex-encoded Ed25519 public key that verifies the component
-    /// catalog. PLACEHOLDER: an all-zero key never matches a real
-    /// signature, so catalog downloads are rejected until the owner
-    /// generates a key pair with tools/GameStudio.CatalogSigner and sets
-    /// the real value here. The release workflow fails while the
-    /// placeholder is in place.
+    /// catalog. The matching private key exists only as the repository's
+    /// <c>CATALOG_SIGNING_KEY</c> secret and signs the catalog inside the
+    /// release pipeline; the pair was generated with
+    /// tools/GameStudio.CatalogSigner. Rotation: generate a new pair,
+    /// replace this constant, update the secret and publish one release
+    /// whose catalog both keys verify - see docs/adr/0010.
     /// </summary>
-    public const string CatalogPublicKey = "0000000000000000000000000000000000000000000000000000000000000000";
+    public const string CatalogPublicKey = "ba3ba13991c6e543c23a9f41732b22d6169583fa0861bd69e6213497a6a92e8f";
 
     private static string ReadInformationalVersion()
     {

@@ -30,8 +30,9 @@ one). Decide **before** attracting contributions.
 - [x] Supply-chain description (`docs/security/supply-chain.md`).
 - [ ] Owner rotates the personal access token that was pasted into a
       chat (do this regardless of going public).
-- [ ] Owner generates the catalog signing key and sets the
-      `CATALOG_SIGNING_KEY` secret (release runbook).
+- [x] Catalog signing key pair generated, public key embedded,
+      private key stored as the `CATALOG_SIGNING_KEY` secret
+      (ADR 0010; rotation in the release runbook).
 - [ ] Code-signing decision (accept unsigned for now, or configure
       Authenticode/Trusted Signing + Developer ID).
 - [ ] Enable private vulnerability reporting on the repository.

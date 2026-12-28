@@ -12,6 +12,7 @@ namespace GameStudio.CatalogSigner;
 ///
 ///   dotnet run --project tools/GameStudio.CatalogSigner -- keygen
 ///   dotnet run --project tools/GameStudio.CatalogSigner -- sign catalog.json catalog.sig --key signing-key.txt
+///   dotnet run --project tools/GameStudio.CatalogSigner -- verify catalog.json catalog.sig --public-key <hex>
 ///
 /// The key file holds the private key as 64 hex characters. The public
 /// key (the other 64 hex characters) goes into the application's build
@@ -20,7 +21,7 @@ namespace GameStudio.CatalogSigner;
 public static class Program
 {
     /// <summary>The tool entry point.</summary>
-    /// <param name="args">keygen | public &lt;keyfile&gt; | sign &lt;catalog&gt; &lt;signature&gt; [--key &lt;file&gt;].</param>
+    /// <param name="args">keygen | public &lt;keyfile&gt; | sign &lt;catalog&gt; &lt;signature&gt; [--key &lt;file&gt;] | verify &lt;catalog&gt; &lt;signature&gt; --public-key &lt;hex|keyfile&gt;.</param>
     public static int Main(string[] args)
     {
         try
@@ -49,6 +50,9 @@ public static class Program
 
                 case "sign":
                     return Sign(args);
+
+                case "verify":
+                    return Verify(args);
 
                 default:
                     PrintUsage();
@@ -99,6 +103,60 @@ public static class Program
 
         Console.WriteLine($"Signed {catalogPath} -> {signaturePath} ({signature.Length} bytes).");
         Console.WriteLine($"Public key: {publicHex}");
+        return 0;
+    }
+
+    private static int Verify(string[] args)
+    {
+        if (args.Length < 3)
+        {
+            PrintUsage();
+            return 2;
+        }
+
+        var catalogPath = args[1];
+        var signaturePath = args[2];
+        var publicValue = OptionValue(args, "--public-key");
+
+        if (!File.Exists(catalogPath) || !File.Exists(signaturePath))
+        {
+            Console.Error.WriteLine($"Catalog or signature not found: {catalogPath}, {signaturePath}");
+            return 1;
+        }
+
+        if (string.IsNullOrWhiteSpace(publicValue))
+        {
+            Console.Error.WriteLine("Pass the public key with --public-key <hex> (or a key file path).");
+            return 2;
+        }
+
+        // The public key arrives either as 64 hex characters or as a
+        // file holding them (the owner's public half, or a key file).
+        string publicHex;
+        if (publicValue.Length == 64 && publicValue.All(Uri.IsHexDigit))
+        {
+            publicHex = publicValue.ToLowerInvariant();
+        }
+        else if (File.Exists(publicValue))
+        {
+            publicHex = ReadKey(publicValue);
+        }
+        else
+        {
+            Console.Error.WriteLine($"'{publicValue}' is neither 64 hex characters nor an existing key file.");
+            return 2;
+        }
+
+        var document = File.ReadAllBytes(catalogPath);
+        var signature = File.ReadAllBytes(signaturePath);
+        var verifier = new Ed25519CatalogVerifier(publicHex);
+        if (!verifier.Verify(document, signature))
+        {
+            Console.Error.WriteLine($"The signature on {catalogPath} does NOT verify with the given public key.");
+            return 1;
+        }
+
+        Console.WriteLine($"{catalogPath} verifies with public key {publicHex}.");
         return 0;
     }
 
@@ -167,5 +225,6 @@ public static class Program
         Console.WriteLine("  keygen");
         Console.WriteLine("  public <key-file>");
         Console.WriteLine("  sign <catalog.json> <catalog.sig> [--key <key-file>]");
+        Console.WriteLine("  verify <catalog.json> <catalog.sig> --public-key <hex | key-file>");
     }
 }

@@ -74,7 +74,7 @@ public class RequirementsManifestTests
             new ComponentRequirement(
                 ComponentId.Parse("postgresql"),
                 ComponentKind.Service,
-                VersionRange.Parse(">=16.4"),
+                VersionRange.Parse(">=17.0 <18"),
                 Required: true,
                 Description: "The project database.",
                 Condition: ComponentCondition.ManagedDatabase));
@@ -351,6 +351,60 @@ public class ComponentCatalogTests
         var catalog = SignedCatalog.Load(document, new byte[64], new AlwaysPassingVerifier());
 
         Assert.NotNull(catalog.Find(ComponentId.Parse("postgresql")));
+    }
+
+    [Fact]
+    public void A_service_requirement_without_an_upper_bound_is_rejected()
+    {
+        // A service component keeps data on disk that only opens with the
+        // major that created it; an open-ended range would let a newer
+        // major silently take over. This must be a manifest error at
+        // build time, not a surprise on a user machine.
+        var exception = Assert.Throws<InvalidManifestException>(
+            () => RequirementsManifest.Create(
+                new ComponentRequirement(
+                    ComponentId.Parse("postgresql"),
+                    ComponentKind.Service,
+                    VersionRange.Parse(">=16.4"),
+                    Required: true,
+                    Description: "The project database.")));
+
+        Assert.Contains("no upper bound", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("Pin the major", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Parse_rejects_a_service_requirement_without_an_upper_bound()
+    {
+        var exception = Assert.Throws<InvalidManifestException>(
+            () => RequirementsManifest.Parse(
+                """
+                {
+                  "schemaVersion": 2,
+                  "requirements": [{
+                    "id": "postgresql",
+                    "kind": "service",
+                    "range": ">=17.0",
+                    "required": true
+                  }]
+                }
+                """));
+
+        Assert.Contains("no upper bound", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_stateless_component_may_keep_an_open_range()
+    {
+        var manifest = RequirementsManifest.Create(
+            new ComponentRequirement(
+                ComponentId.Parse("dotnet-runtime"),
+                ComponentKind.Runtime,
+                VersionRange.Parse(">=10.0"),
+                Required: true,
+                Description: "The .NET runtime."));
+
+        Assert.Single(manifest.Requirements);
     }
 
     private sealed class AlwaysPassingVerifier : ICatalogVerifier

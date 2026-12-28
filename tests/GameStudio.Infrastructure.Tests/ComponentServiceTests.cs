@@ -5,6 +5,7 @@ using GameStudio.Components.Acquisition;
 using GameStudio.Components.Catalog;
 using GameStudio.Components.Manifest;
 using GameStudio.Components.Model;
+using GameStudio.Components.Store;
 using GameStudio.Components.Tests.Fakes;
 using GameStudio.Infrastructure.Components;
 using GameStudio.Platform.Policy;
@@ -120,7 +121,10 @@ public class ComponentServiceTests : IDisposable
             new FakeProcessRunner(),
             options: new AcquisitionOptions(AttemptsPerUrl: 2, RetryDelay: TimeSpan.FromMilliseconds(10)));
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.True(status.IsUsable, status.Message);
@@ -172,7 +176,10 @@ public class ComponentServiceTests : IDisposable
             MachinePolicy.None,
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
@@ -211,7 +218,10 @@ public class ComponentServiceTests : IDisposable
                 MachinePolicy.None,
                 runner);
 
-            var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+            var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
             var status = Assert.Single(statuses);
             Assert.True(status.IsUsable, status.Message);
@@ -240,7 +250,10 @@ public class ComponentServiceTests : IDisposable
             MachinePolicy.None,
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
@@ -268,7 +281,10 @@ public class ComponentServiceTests : IDisposable
                 StateRoot: null, ComponentsRoot: null, WorkspaceRoot: null, PinnedComponents: null),
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
@@ -301,7 +317,10 @@ public class ComponentServiceTests : IDisposable
             MachinePolicy.None,
             new FakeProcessRunner());
 
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
 
         var status = Assert.Single(statuses);
         Assert.True(status.IsUsable, status.Message);
@@ -333,8 +352,393 @@ public class ComponentServiceTests : IDisposable
         Assert.True(File.Exists(Path.Combine(import.Path!, "bin", "postgres")));
 
         // The imported version now satisfies reconciliation.
-        var statuses = await service.ReconcileAsync(DatabaseMode.Managed, CancellationToken.None);
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
         Assert.True(Assert.Single(statuses).IsUsable);
+    }
+
+    [Fact]
+    public async Task Plan_reports_a_download_with_the_catalog_size_and_never_installs()
+    {
+        // Nothing on the machine, a signed catalog offering the current
+        // platform: the plan says what would download and how large it
+        // is, and no file appears anywhere.
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.5.0",
+              "artefacts": [{
+                "runtimeId": "{{RuntimeInformation.RuntimeIdentifier}}",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+        var componentsRoot = Path.Combine(_root, "plan-download-components");
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            componentsRoot,
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var plans = await service.PlanAsync(DatabaseMode.Managed, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.WillDownload, plan.State);
+        Assert.Equal("postgresql", plan.Id);
+        Assert.Equal("17.5.0", plan.Version);
+        Assert.Equal(document.Length, plan.DownloadSizeBytes);
+        Assert.Contains("17.5.0", plan.Message, StringComparison.Ordinal);
+        Assert.True(
+            !Directory.Exists(componentsRoot)
+                || !Directory.EnumerateFileSystemEntries(componentsRoot).Any(),
+            "a plan must not install anything");
+        Assert.Equal(0, server.RequestsServed);
+    }
+
+    [Fact]
+    public async Task Reconcile_never_installs_an_older_version_than_the_machine_already_holds()
+    {
+        // Anti-rollback: the index records 17.12.0 (its directory is
+        // gone, so it is not usable and reconciliation must act), but
+        // the catalog only offers 17.5.0. The older version is refused
+        // with a plain explanation - never installed over a newer one.
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var componentsRoot = Path.Combine(_root, "rollback-components");
+        var store = new ManagedComponentStore(componentsRoot);
+        store.Register(new StoredComponent(
+            ComponentId.Parse("postgresql"),
+            ComponentVersion.Parse("17.12.0"),
+            ComponentSource.Acquired,
+            "postgres-bin",
+            DateTimeOffset.UtcNow));
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.5.0",
+              "artefacts": [{
+                "runtimeId": "{{RuntimeInformation.RuntimeIdentifier}}",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            componentsRoot,
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
+
+        var status = Assert.Single(statuses);
+        Assert.False(status.IsUsable);
+        Assert.Contains("never rolls back", status.Message, StringComparison.Ordinal);
+        Assert.Equal(0, server.RequestsServed);
+    }
+
+    [Fact]
+    public async Task Reconcile_installs_a_newer_version_than_the_machine_already_holds()
+    {
+        // The same flow one release later - the store holds 17.5.0,
+        // the catalog offers 17.12.0 - proceeds normally.
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var componentsRoot = Path.Combine(_root, "forward-components");
+        var store = new ManagedComponentStore(componentsRoot);
+        store.Register(new StoredComponent(
+            ComponentId.Parse("postgresql"),
+            ComponentVersion.Parse("17.5.0"),
+            ComponentSource.Acquired,
+            "postgres-bin",
+            DateTimeOffset.UtcNow));
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.12.0",
+              "artefacts": [{
+                "runtimeId": "{{RuntimeInformation.RuntimeIdentifier}}",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            componentsRoot,
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
+
+        var status = Assert.Single(statuses);
+        Assert.True(status.IsUsable, status.Message);
+    }
+
+    [Fact]
+    public async Task Plan_names_the_Rosetta_translation_for_an_arm64_Mac()
+    {
+        // The only macOS PostgreSQL binaries anyone publishes are x64;
+        // an arm64 Mac still gets the managed download through Rosetta,
+        // and the plan says so in plain words.
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.5.0",
+              "artefacts": [{
+                "runtimeId": "osx-x64",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            Path.Combine(_root, "plan-rosetta-components"),
+            MachinePolicy.None,
+            new FakeProcessRunner(),
+            runtimeIdProvider: () => "osx-arm64");
+
+        var plans = await service.PlanAsync(DatabaseMode.Managed, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.WillDownload, plan.State);
+        Assert.Contains("Rosetta", plan.Message, StringComparison.Ordinal);
+        Assert.Equal(0, server.RequestsServed);
+    }
+
+    [Fact]
+    public async Task Plan_makes_no_architecture_note_for_a_native_artefact()
+    {
+        // The same machine shape, but the artefact matches it: nothing
+        // about Rosetta belongs in the message.
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.5.0",
+              "artefacts": [{
+                "runtimeId": "osx-arm64",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            Path.Combine(_root, "plan-native-components"),
+            MachinePolicy.None,
+            new FakeProcessRunner(),
+            runtimeIdProvider: () => "osx-arm64");
+
+        var plans = await service.PlanAsync(DatabaseMode.Managed, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.WillDownload, plan.State);
+        Assert.DoesNotContain("Rosetta", plan.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Plan_reports_not_needed_in_external_database_mode_without_loading_the_catalog()
+    {
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogLoaded = false;
+
+        var service = new ComponentService(
+            manifest,
+            _ =>
+            {
+                catalogLoaded = true;
+                return Task.FromResult<CatalogDocument?>(new CatalogDocument("x"u8.ToArray(), new byte[64]));
+            },
+            new Ed25519CatalogVerifier(_publicHex),
+            Path.Combine(_root, "plan-external-components"),
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var plans = await service.PlanAsync(DatabaseMode.External, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.NotNeeded, plan.State);
+        Assert.Null(plan.Version);
+        Assert.False(catalogLoaded);
+    }
+
+    [Fact]
+    public async Task Plan_reports_found_existing_after_a_managed_install()
+    {
+        var document = new byte[2048];
+        Random.Shared.NextBytes(document);
+        using var server = new LocalHttpServer(document);
+        var hash = Convert.ToHexString(SHA256.HashData(document)).ToLowerInvariant();
+
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+        var catalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "components": [{
+            "id": "postgresql",
+            "kind": "service",
+            "versions": [{
+              "version": "17.5.0",
+              "artefacts": [{
+                "runtimeId": "{{RuntimeInformation.RuntimeIdentifier}}",
+                "url": "{{server.DocumentUrl}}",
+                "sha256": "{{hash}}",
+                "size": {{document.Length}},
+                "archiveType": "raw",
+                "entryPoint": "postgres-bin"
+              }]
+            }]
+          }]
+        }
+        """;
+        var catalogBytes = System.Text.Encoding.UTF8.GetBytes(catalogJson);
+        var componentsRoot = Path.Combine(_root, "plan-found-components");
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(new CatalogDocument(catalogBytes, Sign(catalogBytes))),
+            new Ed25519CatalogVerifier(_publicHex),
+            componentsRoot,
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var statuses = await service.ReconcileAsync(
+            DatabaseMode.Managed,
+            CancellationToken.None,
+            new ComponentReconcileOptions(DownloadExplicitlyRequested: true));
+        Assert.True(Assert.Single(statuses).IsUsable);
+
+        var plans = await service.PlanAsync(DatabaseMode.Managed, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.FoundExisting, plan.State);
+        Assert.Equal("17.5.0", plan.Version);
+        Assert.Equal(ComponentOrigin.Managed, plan.Origin);
+        Assert.NotNull(plan.Path);
+        Assert.Null(plan.DownloadSizeBytes);
+    }
+
+    [Fact]
+    public async Task Plan_without_a_catalog_offers_the_offline_options_in_plain_words()
+    {
+        var manifest = RequirementsManifest.Create(PostgresRequirement());
+
+        var service = new ComponentService(
+            manifest,
+            _ => Task.FromResult<CatalogDocument?>(null),
+            new Ed25519CatalogVerifier(_publicHex),
+            Path.Combine(_root, "plan-unavailable-components"),
+            MachinePolicy.None,
+            new FakeProcessRunner());
+
+        var plans = await service.PlanAsync(DatabaseMode.Managed, CancellationToken.None);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(ComponentPlanState.NotAvailable, plan.State);
+        Assert.Contains("could not be loaded", plan.Message, StringComparison.Ordinal);
+        Assert.Contains("imported offline", plan.Message, StringComparison.Ordinal);
     }
 
     /// <inheritdoc />

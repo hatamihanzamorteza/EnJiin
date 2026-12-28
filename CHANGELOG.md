@@ -4,7 +4,49 @@ All notable changes to EnJiin. The format follows
 [Keep a Changelog](https://keepachangelog.com/); versions come from git
 tags via MinVer.
 
-## [Unreleased] - phase2/installable-app branch
+## [0.2.0] - unreleased
+
+### Added - Phase 3 (the first run, provable updates, data safety)
+
+- The first-run wizard: welcome, storage locations (validated:
+  writable, outside the app folder, free space), one row per component
+  with the exact download size and a ticked consent box, database
+  mode (managed local, or an external server with a tested connection
+  string), and provisioning with progress, cancel and retry. The same
+  screens run unattended through `--first-run --accept-defaults`, and
+  a failed start reopens the wizard at the step that failed.
+- Headless updates on the CLI: `EnJiin update check|download|apply|status`
+  with `--channel`, `--json`, `--no-restart` and stable exit codes,
+  sharing the GUI's update services. The end-to-end proof installs and
+  updates real packages on all three operating systems and asserts by
+  file hash that downloaded components are kept across updates.
+- Standing consent: a component re-downloads without asking only when
+  it is the same component, the same major and no more bytes - always
+  with visible progress; anything else reopens the wizard.
+- The Settings pages: the storage table (verify, repair, relocate with
+  rollback, remove), updates, the database status and backups folder,
+  about (the licence, the SBOM and the third-party notices now ship
+  inside every installer) and diagnostics (log folder, redacted
+  diagnostics text).
+- `EnJiin database upgrade-plan` and `database upgrade --confirm`:
+  the explicit, reversible move to a newer PostgreSQL major - full
+  backup, verified restore, the old data directory kept.
+- The release safety net: the plain-language preflight checklist, the
+  owner key ceremony for rotating the catalog signing key, and
+  draft-verify-publish - a release stays a draft, invisible to every
+  client, until every asset is re-downloaded and verified from its
+  final URLs.
+
+### Changed - Phase 3
+
+- The managed database cluster's own `PG_VERSION` binds every later
+  resolution: nothing re-initializes or deletes a data directory, and
+  a machine never installs a component version older than the newest
+  one it already holds.
+- Every workflow job carries an explicit timeout, and workflow
+  artifacts expire on a schedule (packages after three days, test
+  results and coverage after seven) so the free account's storage
+  quota is never silently consumed.
 
 ### Added - Phase F (review fixes)
 

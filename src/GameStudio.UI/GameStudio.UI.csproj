@@ -17,6 +17,7 @@
   <ItemGroup>
     <ProjectReference Include="..\GameStudio.Application\GameStudio.Application.csproj" />
     <ProjectReference Include="..\GameStudio.Domain\GameStudio.Domain.csproj" />
+    <ProjectReference Include="..\GameStudio.Platform\GameStudio.Platform.csproj" />
     <ProjectReference Include="..\GameStudio.SharedKernel\GameStudio.SharedKernel.csproj" />
   </ItemGroup>
 

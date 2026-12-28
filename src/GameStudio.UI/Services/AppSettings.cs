@@ -15,6 +15,7 @@ namespace GameStudio.UI.Services;
 /// <param name="FirstRunCompleted">A value indicating whether the first-run wizard has been completed.</param>
 /// <param name="ComponentPaths">User-chosen component directories by component id, overriding discovery for those components. Machine policy pins still outrank these.</param>
 /// <param name="UpdateMode">The update behaviour: Automatic, Prompt, Manual or Disabled; null means the built-in default (prompt). Machine policy outranks this.</param>
+/// <param name="ComponentConsents">The standing download consents the user gave in the setup wizard, by component id: same major, up to the approved size, no further asking.</param>
 public sealed record AppSettings(
     string WorkspaceRoot,
     DatabaseMode DatabaseMode,
@@ -23,7 +24,8 @@ public sealed record AppSettings(
     string UpdateChannel,
     bool FirstRunCompleted,
     IReadOnlyDictionary<string, string>? ComponentPaths = null,
-    string? UpdateMode = null)
+    string? UpdateMode = null,
+    IReadOnlyDictionary<string, ComponentConsent>? ComponentConsents = null)
 {
     /// <summary>Gets the secret key under which the external connection string is stored.</summary>
     public const string ExternalDatabaseSecretKeyName = "database-external-connection";

@@ -33,8 +33,8 @@ public sealed class StartupContext
     /// <summary>Gets a value indicating whether the first-run flow ran during this startup.</summary>
     public bool IsFirstRun { get; set; }
 
-    /// <summary>Gets the cancellation token that follows the whole startup.</summary>
-    public CancellationToken CancellationToken { get; init; }
+    /// <summary>Gets or sets the cancellation token that follows the whole startup, re-armed per provisioning run.</summary>
+    public CancellationToken CancellationToken { get; set; }
 
     /// <summary>
     /// Writes one entry to the file log when it is available; safe to call

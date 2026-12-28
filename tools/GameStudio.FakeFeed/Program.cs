@@ -120,6 +120,7 @@ public static class Program
             if (relative.Length == 0 || relative.Split('/').Any(segment => segment is ".." or "."))
             {
                 response.StatusCode = (int)HttpStatusCode.BadRequest;
+                Log(context, 400, 0);
                 response.Close();
                 return;
             }
@@ -129,7 +130,11 @@ public static class Program
             {
                 response.StatusCode = (int)HttpStatusCode.NotFound;
                 response.ContentLength64 = 9;
-                response.OutputStream.Write("not found"u8);
+                Log(context, 404, 9);
+                if (!string.Equals(request.HttpMethod, "HEAD", StringComparison.OrdinalIgnoreCase))
+                {
+                    response.OutputStream.Write("not found"u8);
+                }
                 return;
             }
 
@@ -159,19 +164,28 @@ public static class Program
                 }
             }
 
+            var isHead = string.Equals(request.HttpMethod, "HEAD", StringComparison.OrdinalIgnoreCase);
             if (isRange)
             {
                 response.StatusCode = (int)HttpStatusCode.PartialContent;
                 response.AddHeader("Content-Range", $"bytes {from}-{to}/{total}");
                 response.ContentLength64 = to - from + 1;
-                CopyRange(path, response, from, to);
+                Log(context, 206, to - from + 1);
+                if (!isHead)
+                {
+                    CopyRange(path, response, from, to);
+                }
             }
             else
             {
                 response.StatusCode = (int)HttpStatusCode.OK;
                 response.ContentLength64 = total;
-                using var file = File.OpenRead(path);
-                file.CopyTo(response.OutputStream);
+                Log(context, 200, total);
+                if (!isHead)
+                {
+                    using var file = File.OpenRead(path);
+                    file.CopyTo(response.OutputStream);
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or HttpListenerException)
@@ -189,6 +203,20 @@ public static class Program
                 // Already closed.
             }
         }
+    }
+
+    /// <summary>
+    /// One line per request, so scripted runs can assert which files
+    /// were served (for example: no component archive during an app
+    /// update). Written to stdout, flush forced line by line.
+    /// </summary>
+    /// <param name="context">The request context.</param>
+    /// <param name="status">The response status being sent.</param>
+    /// <param name="bytes">The response length in bytes.</param>
+    private static void Log(HttpListenerContext context, int status, long bytes)
+    {
+        Console.Out.WriteLine($"{context.Request.HttpMethod} {context.Request.Url!.AbsolutePath} {status} {bytes}");
+        Console.Out.Flush();
     }
 
     private static void CopyRange(string path, HttpListenerResponse response, long from, long to)

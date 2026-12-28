@@ -3,11 +3,13 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
+using GameStudio.Desktop.FirstRun;
 using GameStudio.Desktop.Startup;
 using GameStudio.Persistence;
 using GameStudio.UI;
 using GameStudio.UI.Services;
 using GameStudio.UI.ViewModels;
+using GameStudio.UI.ViewModels.FirstRun;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -50,13 +52,56 @@ public class App : Avalonia.Application
         _startupContext = context;
 
         var options = Program.Options ?? new LaunchOptions();
-        var result = await RunStartupAsync(
+
+        // The first segment decides where everything lives; only then
+        // can the wizard ask meaningful questions. (The unattended
+        // --first-run --accept-defaults mode never reaches the GUI: it
+        // runs the wizard's view models headlessly and exits in
+        // Program.Main.)
+        var first = await RunStartupAsync(
             context,
             [
                 _singleInstanceStep = new SingleInstanceStep(),
                 new ResolveStorageStep(),
                 _fileLoggingStep = new FileLoggingStep(),
-                new LoadSettingsStep(acceptDefaultsSilently: options.AcceptDefaultsSilently),
+                new LoadSettingsStep(),
+            ],
+            splash).ConfigureAwait(true);
+
+        if (!first.Succeeded)
+        {
+            splash.Close();
+            await ShowStartupFailureAsync(context, first, options).ConfigureAwait(true);
+            base.OnFrameworkInitializationCompleted();
+            return;
+        }
+
+        if (context.IsFirstRun)
+        {
+            // The first run never silently applies defaults: the wizard
+            // collects explicit consent for every location and download.
+            splash.Close();
+            var outcome = await ShowFirstRunWizardAsync(
+                context,
+                FirstRunEntryKind.FirstRun,
+                failure: null,
+                options).ConfigureAwait(true);
+            if (outcome is null)
+            {
+                // The user exited before setup completed; no settings were
+                // persisted, so the next launch opens the wizard again.
+                base.OnFrameworkInitializationCompleted();
+                return;
+            }
+
+            LaunchMainWindow(context);
+            base.OnFrameworkInitializationCompleted();
+            return;
+        }
+
+        var result = await RunStartupAsync(
+            context,
+            [
                 new ReconcileComponentsStep(options.Offline
                     ? GameStudio.Platform.Policy.MachinePolicy.Load() with { Offline = true }
                     : null),
@@ -65,10 +110,11 @@ public class App : Avalonia.Application
             ],
             splash).ConfigureAwait(true);
 
+        splash.Close();
+
         if (!result.Succeeded)
         {
-            splash.Close();
-            ShowStartupFailure(context, result);
+            await ShowStartupFailureAsync(context, result, options).ConfigureAwait(true);
             base.OnFrameworkInitializationCompleted();
             return;
         }
@@ -260,102 +306,113 @@ public class App : Avalonia.Application
         window.Activate();
     }
 
-    private void ShowStartupFailure(StartupContext context, StartupResult result)
+    /// <summary>
+    /// Shows a startup failure. When storage was resolved, the
+    /// first-run wizard opens in recovery mode: the same screens that
+    /// collected the choices offer the alternatives (existing
+    /// installation, offline import, external server) and rerun the
+    /// failed steps. When nothing was resolved there is nothing to
+    /// reconfigure, so the plain diagnostics window remains.
+    /// </summary>
+    /// <param name="context">The startup context of the failed run.</param>
+    /// <param name="result">The failure, with diagnostics.</param>
+    /// <param name="options">The run modifiers the process started with.</param>
+    /// <returns>A task that completes when the recovery wizard finished.</returns>
+    private async Task ShowStartupFailureAsync(
+        StartupContext context,
+        StartupResult result,
+        LaunchOptions options)
     {
-        var logDirectory = context.FileLog is null
-            ? null
-            : Path.GetDirectoryName(context.FileLog.CurrentFilePath);
+        var failedStep = result.FailedStep ?? "Startup";
+        var message = result.Failure?.FailureMessage ?? "Startup failed.";
 
-        _failureWindow = new StartupFailureWindow(
-            result.FailedStep ?? "Startup",
-            result.Failure?.FailureMessage ?? "Startup failed.",
-            result.Diagnostics,
-            logDirectory);
-
-        // One subscription lasts for the window's lifetime; retries
-        // update the window in place instead of stacking handlers.
-        _failureWindow.RetryRequested += (_, _) => OnRetryRequested(_failureWindow);
-        AttachRecovery(_failureWindow, context);
-
-        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-        {
-            desktop.MainWindow = _failureWindow;
-            desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
-        }
-
-        _failureWindow.Show();
-    }
-
-    private void AttachRecovery(StartupFailureWindow window, StartupContext context)
-    {
-        // Without resolved storage there is nowhere to persist choices;
-        // the diagnostics remain available either way.
         if (context.Storage is null)
         {
-            return;
-        }
+            // Another instance owns the machine or no usable storage
+            // location exists: the wizard has nothing to persist to, so
+            // the diagnostics window is the honest end of the line.
+            var logDirectory = context.FileLog is null
+                ? null
+                : Path.GetDirectoryName(context.FileLog.CurrentFilePath);
 
-        var stateRoot = context.Storage.StateRoot;
-        var settings = context.Settings ?? AppSettings.Default;
-        var recovery = new StartupRecoveryViewModel(
-            settings,
-            new JsonSettingsService(stateRoot),
-            new GameStudio.Infrastructure.FileSecretStore(stateRoot));
-        window.AttachRecovery(recovery);
-    }
-
-    private async void OnRetryRequested(StartupFailureWindow failureWindow)
-    {
-        var previous = _startupContext;
-        if (previous?.Storage is null)
-        {
-            return;
-        }
-
-        var splash = new StartupSplashWindow();
-        splash.Show();
-
-        // Storage roots, the file log and the single-instance slot carry
-        // over; everything the failed run derived from settings is
-        // recomputed from the newly saved values.
-        var context = new StartupContext
-        {
-            Storage = previous.Storage,
-            FileLog = previous.FileLog,
-        };
-        _startupContext = context;
-
-        var result = await RunStartupAsync(
-            context,
-            [
-                new LoadSettingsStep(),
-                new ReconcileComponentsStep(),
-                new StartDatabaseStep(),
-                new MigrateDatabaseStep(),
-            ],
-            splash).ConfigureAwait(true);
-
-        splash.Close();
-
-        if (result.Succeeded)
-        {
-            failureWindow.Close();
-            _failureWindow = null;
+            _failureWindow = new StartupFailureWindow(
+                failedStep,
+                message,
+                result.Diagnostics,
+                logDirectory);
 
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {
+                desktop.MainWindow = _failureWindow;
                 desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
             }
 
-            LaunchMainWindow(context);
+            _failureWindow.Show();
             return;
         }
 
-        failureWindow.UpdateForRetry(
-            result.FailedStep ?? "Startup",
-            result.Failure?.FailureMessage ?? "Startup failed.",
-            result.Diagnostics);
-        AttachRecovery(failureWindow, context);
+        await ShowFirstRunWizardAsync(
+            context,
+            FirstRunEntryKind.Recovery,
+            (failedStep, message, result.Diagnostics),
+            options).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Builds and shows the first-run wizard and waits for its
+    /// outcome. The wizard is the application's main window while it
+    /// is open; closing it without finishing ends the process.
+    /// </summary>
+    /// <param name="context">The startup context with storage and settings resolved.</param>
+    /// <param name="entry">How the wizard is opened.</param>
+    /// <param name="failure">The failure that opened the wizard, in recovery mode.</param>
+    /// <param name="options">The run modifiers the process started with.</param>
+    /// <returns>The provisioning outcome, or null when the user exited the wizard.</returns>
+    private async Task<FirstRunOutcome?> ShowFirstRunWizardAsync(
+        StartupContext context,
+        FirstRunEntryKind entry,
+        (string FailedStep, string Message, string Diagnostics)? failure,
+        LaunchOptions options)
+    {
+        FirstRunWizardWindow? window = null;
+        var picker = new AvaloniaFolderPicker(() => window);
+        var provisioner = new StartupFirstRunProvisioner(
+            context,
+            options.Offline
+                ? GameStudio.Platform.Policy.MachinePolicy.Load() with { Offline = true }
+                : null);
+
+        var viewModel = FirstRunWizardBuilder.Build(
+            entry,
+            context,
+            picker,
+            new NpgsqlExternalDatabaseTester(),
+            provisioner,
+            stateRoot => new JsonSettingsService(stateRoot),
+            stateRoot => new GameStudio.Infrastructure.FileSecretStore(stateRoot),
+            AppContext.BaseDirectory,
+            failure);
+
+        window = new FirstRunWizardWindow(viewModel);
+
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            desktop.MainWindow = window;
+            desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+        }
+
+        window.Show();
+
+        var outcome = await viewModel.Completion.ConfigureAwait(true);
+
+        // Finish settles the completion task before closing the window;
+        // closing again is a harmless no-op that covers both orders.
+        if (outcome is not null)
+        {
+            window.Close();
+        }
+
+        return outcome;
     }
 
     private void OnDesktopExit(object? sender, EventArgs e)

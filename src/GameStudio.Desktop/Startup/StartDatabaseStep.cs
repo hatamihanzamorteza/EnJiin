@@ -37,14 +37,17 @@ public sealed class StartDatabaseStep(
                 context.Storage!.StateRoot,
                 () => LocatePostgres(context),
                 new GameStudio.Infrastructure.FileSecretStore(context.Storage.StateRoot),
-                new GameStudio.Platform.Processes.SystemProcessRunner()))
+                new GameStudio.Platform.Processes.SystemProcessRunner(),
+                ComponentServiceBuilder.EmbeddedDatabaseRange()))
     {
     }
 
     /// <summary>
     /// The PostgreSQL location reconciliation produced (ADR 0006): the
     /// install root and the bin directory as resolved, never
-    /// reconstructed with a hard-coded layout.
+    /// reconstructed with a hard-coded layout. The resolved version
+    /// travels along, so the provisioner can verify the binary's major
+    /// before it touches the cluster.
     /// </summary>
     private static ComponentLocation? LocatePostgres(StartupContext context)
     {
@@ -56,7 +59,7 @@ public sealed class StartDatabaseStep(
             return null;
         }
 
-        return new ComponentLocation(status.Id, status.Path, status.BinDirectory);
+        return new ComponentLocation(status.Id, status.Path, status.BinDirectory, status.Version);
     }
 
     /// <summary>

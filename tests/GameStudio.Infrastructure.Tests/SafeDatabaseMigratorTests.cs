@@ -80,6 +80,33 @@ public sealed class SafeDatabaseMigratorTests : IDisposable
     }
 
     [Fact]
+    public void The_connection_string_is_translated_to_the_libpq_form()
+    {
+        // The real pg_dump of PostgreSQL 17.12 links against libpq,
+        // which rejects the semicolon-separated ADO form with
+        // "invalid connection option": the backup must be handed the
+        // space-separated keyword=value form instead.
+        var conninfo = SafeDatabaseMigrator.ToLibpqConnInfo(
+            "Host=127.0.0.1;Port=5544;Username=enjiin_admin;Password=p;Database=enjiin");
+
+        Assert.Equal(
+            "host='127.0.0.1' port='5544' user='enjiin_admin' dbname='enjiin' password='p'",
+            conninfo);
+    }
+
+    [Fact]
+    public void The_libpq_translation_escapes_quotes_backslashes_and_spaces()
+    {
+        var conninfo = SafeDatabaseMigrator.ToLibpqConnInfo(
+            "Host=db.example.com;Username=plain;Password=a'b\\c d;Database=my app");
+
+        Assert.Contains("host='db.example.com'", conninfo);
+        Assert.Contains("user='plain'", conninfo);
+        Assert.Contains("password='a\\'b\\\\c d'", conninfo);
+        Assert.Contains("dbname='my app'", conninfo);
+    }
+
+    [Fact]
     public async Task Reports_up_to_date_when_every_known_migration_is_applied()
     {
         using var context = CreateContext();

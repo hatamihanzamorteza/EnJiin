@@ -215,6 +215,79 @@ public sealed record VersionRange
     }
 
     /// <summary>
+    /// Intersects this range with another. Used when a caller must further
+    /// restrict an accepted range - for example binding a stateful
+    /// component to the major version of the data directory it owns.
+    /// </summary>
+    /// <param name="other">The range to intersect with.</param>
+    /// <returns>The intersection, or null when the two ranges share no version.</returns>
+    public VersionRange? IntersectWith(VersionRange other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+
+        if (Exact is not null)
+        {
+            return other.IsSatisfiedBy(Exact) ? this : null;
+        }
+
+        if (other.Exact is not null)
+        {
+            return IsSatisfiedBy(other.Exact) ? other : null;
+        }
+
+        var minimum = MaximumOf(Minimum, other.Minimum);
+        var maximum = MinimumOf(Maximum, other.Maximum);
+        return minimum is not null && maximum is not null && minimum.CompareTo(maximum) >= 0
+            ? null
+            : new VersionRange(null, minimum, maximum);
+    }
+
+    /// <summary>
+    /// The range covering exactly one major version
+    /// (<c>&gt;=major.0.0 &lt;major+1.0.0</c>), the building block for
+    /// pinning a stateful component to the major its data belongs to.
+    /// </summary>
+    /// <param name="major">The major version to cover.</param>
+    /// <returns>The range covering that major only.</returns>
+    public static VersionRange ForMajor(int major)
+    {
+        return new VersionRange(
+            null,
+            new ComponentVersion(major, 0, 0, null),
+            new ComponentVersion(major + 1, 0, 0, "0"));
+    }
+
+    private static ComponentVersion? MaximumOf(ComponentVersion? left, ComponentVersion? right)
+    {
+        if (left is null)
+        {
+            return right;
+        }
+
+        if (right is null)
+        {
+            return left;
+        }
+
+        return left.CompareTo(right) >= 0 ? left : right;
+    }
+
+    private static ComponentVersion? MinimumOf(ComponentVersion? left, ComponentVersion? right)
+    {
+        if (left is null)
+        {
+            return right;
+        }
+
+        if (right is null)
+        {
+            return left;
+        }
+
+        return left.CompareTo(right) <= 0 ? left : right;
+    }
+
+    /// <summary>
     /// Selects the best version from a set of candidates: the highest
     /// version that satisfies the range, preferring releases over
     /// pre-releases at the same version triple.
