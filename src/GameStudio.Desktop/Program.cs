@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
 using GameStudio.Desktop;
 using GameStudio.Desktop.Cli;
 using GameStudio.Desktop.FirstRun;
@@ -27,12 +29,71 @@ public static class Program
     /// </summary>
     internal static LaunchOptions? Options { get; private set; }
 
+    /// <summary>
+    /// The process-wide crash reporter, created before anything else can
+    /// fail; the designer never sets it. Every global handler in
+    /// <see cref="Main"/> and the startup shell in <c>App</c> route
+    /// through it, so no unhandled exception can leave the process
+    /// without a report and a visible dialog (ADR 0018).
+    /// </summary>
+    internal static GameStudio.Platform.Crash.CrashReporter? CrashReporter { get; private set; }
+
     [STAThread]
     public static int Main(string[] args)
     {
-        // Must be the first statement (Velopack requirement): installs or
-        // updates the app before anything else runs, and handles the
-        // install/update/uninstall hooks a Velopack-managed app receives.
+        // The safety net goes in before anything else runs - before the
+        // installer hooks, the CLI and the GUI - so an exception at any
+        // later point (a window constructor, an async void, a background
+        // thread) reaches a redacted report on disk and a native
+        // message box instead of a silent exit.
+        var crashReporter = CrashReporter = GameStudio.Platform.Crash.CrashReporter.CreateDefault(
+            ProductInfo.ProductName,
+            ProductInfo.InformationalVersion);
+
+        AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
+        {
+            // The process is dying; record, tell the user, exit with the
+            // distinct crash code.
+            crashReporter.Report(
+                eventArgs.ExceptionObject as Exception
+                    ?? new InvalidOperationException(eventArgs.ExceptionObject.ToString()),
+                "AppDomain.UnhandledException");
+            Environment.Exit(GameStudio.Platform.Crash.CrashReporter.CrashExitCode);
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
+        {
+            // An exception that escaped a background task and only
+            // surfaced at garbage-collection time: record it and keep the
+            // healthy session running; killing the app from a finalizer
+            // thread would trade a logged defect for user-visible data
+            // loss. (Overridable in ADR 0018.)
+            crashReporter.Report(eventArgs.Exception, "TaskScheduler.UnobservedTaskException");
+            eventArgs.SetObserved();
+        };
+
+        Dispatcher.UIThread.UnhandledException += (_, eventArgs) =>
+        {
+            // A UI-thread fault outside the startup flow (an event
+            // handler, a dispatcher callback). The reporter shows the
+            // dialog; the loop is then shut down with the crash code so
+            // the app never limps on in an unknown state.
+            crashReporter.Report(eventArgs.Exception, "Dispatcher.UnhandledException");
+            eventArgs.Handled = true;
+            if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            {
+                desktop.Shutdown(GameStudio.Platform.Crash.CrashReporter.CrashExitCode);
+            }
+            else
+            {
+                Environment.Exit(GameStudio.Platform.Crash.CrashReporter.CrashExitCode);
+            }
+        };
+
+        // Must be the first statement of the app itself (Velopack
+        // requirement): installs or updates the app before anything else
+        // runs, and handles the install/update/uninstall hooks a
+        // Velopack-managed app receives.
         VelopackApp.Build().SetArgs(args).Run();
 
         if (CliProgram.TryHandle(args) is { } exitCode)
