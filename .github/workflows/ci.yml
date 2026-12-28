@@ -149,7 +149,7 @@ jobs:
       - name: Install the virtual display, window and squashfs tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y xvfb xdotool wmctrl imagemagick openbox squashfs-tools
+          sudo apt-get install -y xvfb xdotool wmctrl imagemagick openbox
 
       - name: Publish linux-x64 (self-contained, as the channel packs it)
         run: >

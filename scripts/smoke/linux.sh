@@ -16,7 +16,7 @@
 #   5. no crash report was written,
 #   6. a screenshot lands in smoke-output/screenshot-linux.png,
 #   7. closing the wizard exits the process cleanly (exit code 0).
-# Needs: xvfb, openbox, xdotool, wmctrl, imagemagick, squashfs-tools.
+# Needs: xvfb, openbox, xdotool, wmctrl, imagemagick.
 set -euo pipefail
 
 package_dir="${1:?usage: scripts/smoke/linux.sh <package-dir>}"
@@ -31,15 +31,26 @@ fail() { echo "::error::$1"; exit 1; }
 appimage="$(find "$package_dir" -maxdepth 1 -name '*.AppImage' | head -1)"
 [ -n "$appimage" ] || fail "no AppImage found in $package_dir"
 chmod +x "$appimage"
+appimage="$(realpath "$appimage")"
 say "packed app: $(basename "$appimage")"
 
 # 1. The bundled icon: .DirIcon is what the desktop entry and file
-#    managers show; vpk puts it there from the --icon png. unsquashfs -l
-#    prefixes every entry with the extraction directory name.
-if ! unsquashfs -l "$appimage" | grep -q '/\.DirIcon$\|\.DirIcon$'; then
+#    managers show; vpk writes it (and the hicolor copy) from --icon.
+#    The AppImage's own runtime extracts it - unsquashfs cannot read
+#    inside an AppImage directly (the squashfs starts at an offset).
+extract_dir="$output_dir/appdir"
+mkdir -p "$extract_dir"
+(cd "$extract_dir" && "$appimage" --appimage-extract '.DirIcon' >/dev/null 2>&1)
+[ -f "$extract_dir/squashfs-root/.DirIcon" ] || {
+    rm -rf "$extract_dir"
     fail "the AppImage does not bundle .DirIcon (the desktop entry would have no logo)"
-fi
-say "the AppImage bundles the product icon"
+}
+(cd "$extract_dir" && "$appimage" --appimage-extract '*.desktop' >/dev/null 2>&1)
+desktop="$(find "$extract_dir/squashfs-root" -maxdepth 1 -name '*.desktop' | head -1)"
+[ -n "$desktop" ] || fail "the AppImage does not bundle a desktop entry"
+grep -q '^Icon=EnJiin' "$desktop" || fail "the desktop entry does not reference the product icon"
+rm -rf "$extract_dir"
+say "the AppImage bundles the product icon (DirIcon + desktop entry)"
 
 # A clean, isolated profile: the state root the app resolves is the one
 # this script controls, and HOME keeps the runner's desktop clean.

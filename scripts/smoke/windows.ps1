@@ -103,6 +103,9 @@ while ((Get-Date) -lt $deadline) {
         Where-Object { $_.Id -ne $stub.Id } |
         Select-Object -First 1
     if ($candidate) {
+        # Touching Handle opens a process handle, which is what makes
+        # ExitCode readable after the process exits.
+        try { [void]$candidate.Handle } catch { }
         $proc = $candidate
         break
     }

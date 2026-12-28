@@ -45,7 +45,7 @@ From the repository root, after packing into `releases/`:
 
 ```bash
 # Linux
-sudo apt-get install -y xvfb xdotool wmctrl imagemagick openbox squashfs-tools
+sudo apt-get install -y xvfb xdotool wmctrl imagemagick openbox
 bash scripts/smoke/linux.sh releases
 
 # Windows
