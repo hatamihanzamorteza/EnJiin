@@ -34,8 +34,9 @@ chmod +x "$appimage"
 say "packed app: $(basename "$appimage")"
 
 # 1. The bundled icon: .DirIcon is what the desktop entry and file
-#    managers show; vpk puts it there from the --icon png.
-if ! unsquashfs -l "$appimage" | grep -qx '\.DirIcon'; then
+#    managers show; vpk puts it there from the --icon png. unsquashfs -l
+#    prefixes every entry with the extraction directory name.
+if ! unsquashfs -l "$appimage" | grep -q '/\.DirIcon$\|\.DirIcon$'; then
     fail "the AppImage does not bundle .DirIcon (the desktop entry would have no logo)"
 fi
 say "the AppImage bundles the product icon"

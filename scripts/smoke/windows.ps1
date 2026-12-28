@@ -89,10 +89,28 @@ foreach ($shortcutPath in @(
     Say "shortcut ok: $shortcutPath -> $($shortcut.IconLocation)"
 }
 
-# 3. Clean-profile launch of the installed app.
+# 3. Clean-profile launch of the installed app, the way the shortcut
+#    runs it: the root stub (the stable path that survives updates)
+#    spawns current\EnJiin.exe and exits - the app the user sees is the
+#    child process.
 $env:ENJIIN_STATE_ROOT = $StateRoot
 Say "launching the installed app with a clean state root"
-$proc = Start-Process -FilePath $rootExe -PassThru
+$stub = Start-Process -FilePath $rootExe -PassThru
+$proc = $null
+$deadline = (Get-Date).AddSeconds(15)
+while ((Get-Date) -lt $deadline) {
+    $candidate = Get-Process -Name 'EnJiin' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Id -ne $stub.Id } |
+        Select-Object -First 1
+    if ($candidate) {
+        $proc = $candidate
+        break
+    }
+    Start-Sleep -Milliseconds 250
+}
+if (-not $proc) {
+    Fail "the installed app never started from the root stub"
+}
 
 function Wait-ForMainWindow([System.Diagnostics.Process]$Process, [string]$Pattern, [int]$Seconds) {
     $deadline = (Get-Date).AddSeconds($Seconds)
