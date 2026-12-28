@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# The packaged-GUI smoke test (ADR 0018): launch the REAL packed
+# AppImage on a real (virtual) display with a clean profile and prove
+# the app a user would get actually starts - the check whose absence
+# let a nightly ship that crashed before any window appeared.
+#
+# Usage:
+#   scripts/smoke/linux.sh <package-dir>
+#
+# The directory must contain the vpk output (an EnJiin-*.AppImage).
+# Asserts, in order:
+#   1. the AppImage bundles the product icon (.DirIcon),
+#   2. a top-level window with the product title appears within 30 s,
+#   3. a clean profile opens the first-run wizard,
+#   4. the process is still alive 15 s later,
+#   5. no crash report was written,
+#   6. a screenshot lands in smoke-output/screenshot-linux.png,
+#   7. closing the wizard exits the process cleanly (exit code 0).
+# Needs: xvfb, openbox, xdotool, wmctrl, imagemagick, squashfs-tools.
+set -euo pipefail
+
+package_dir="${1:?usage: scripts/smoke/linux.sh <package-dir>}"
+output_dir="smoke-output"
+state_root="$PWD/$output_dir/state"
+home_root="$PWD/$output_dir/home"
+mkdir -p "$output_dir" "$state_root" "$home_root"
+
+say() { echo "[smoke] $1"; }
+fail() { echo "::error::$1"; exit 1; }
+
+appimage="$(find "$package_dir" -maxdepth 1 -name '*.AppImage' | head -1)"
+[ -n "$appimage" ] || fail "no AppImage found in $package_dir"
+chmod +x "$appimage"
+say "packed app: $(basename "$appimage")"
+
+# 1. The bundled icon: .DirIcon is what the desktop entry and file
+#    managers show; vpk puts it there from the --icon png.
+if ! unsquashfs -l "$appimage" | grep -qx '\.DirIcon'; then
+    fail "the AppImage does not bundle .DirIcon (the desktop entry would have no logo)"
+fi
+say "the AppImage bundles the product icon"
+
+# A clean, isolated profile: the state root the app resolves is the one
+# this script controls, and HOME keeps the runner's desktop clean.
+export ENJIIN_STATE_ROOT="$state_root"
+export HOME="$home_root"
+export XDG_DATA_HOME="$home_root/.local/share"
+export XDG_CONFIG_HOME="$home_root/.config"
+export XDG_CACHE_HOME="$home_root/.cache"
+mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+
+ENJIIN_APP="$appimage" STATE_ROOT="$state_root" OUTPUT_DIR="$output_dir" \
+xvfb-run -a -s "-screen 0 1280x800x24" bash <<'INNER'
+
+set -euo pipefail
+app="$ENJIIN_APP"
+state="$STATE_ROOT"
+output="$OUTPUT_DIR"
+
+say() { echo "[smoke] $1"; }
+fail() { echo "::error::$1"; exit 1; }
+
+openbox >/dev/null 2>&1 &
+sleep 2
+
+# The real packaged app, launched the way a user launches it. The
+# extraction fallback avoids needing FUSE on the runner.
+"$app" --appimage-extract-and-run >/dev/null 2>&1 &
+app_pid=$!
+
+# 2. A top-level window with the product title within 30 s.
+window=""
+deadline=$(( $(date +%s) + 30 ))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+    window="$(xdotool search --onlyvisible --name 'EnJiin' 2>/dev/null | head -1 || true)"
+    [ -n "$window" ] && break
+    kill -0 "$app_pid" 2>/dev/null || fail "the process died before any window appeared"
+    sleep 0.5
+done
+[ -n "$window" ] || fail "no window titled EnJiin appeared within 30 s"
+say "a window is up (title: $(xdotool getwindowname "$window"))"
+
+# 3. A clean profile opens the first-run wizard (never silent defaults).
+wizard=""
+deadline=$(( $(date +%s) + 45 ))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+    wizard="$(xdotool search --onlyvisible --name 'Set up EnJiin' 2>/dev/null | head -1 || true)"
+    [ -n "$wizard" ] && break
+    kill -0 "$app_pid" 2>/dev/null || fail "the process died before the wizard appeared"
+    sleep 0.5
+done
+[ -n "$wizard" ] || fail "the first-run wizard did not appear on the clean profile"
+say "the first-run wizard is up"
+
+# 4. Still alive 15 s later (a crash-at-activation would not be).
+sleep 15
+kill -0 "$app_pid" 2>/dev/null || fail "the process exited while the wizard was showing"
+say "the app is alive 15 s into the wizard"
+
+# 5. No crash report was written anywhere in the state root.
+if compgen -G "$state/crash-reports/*.txt" >/dev/null; then
+    echo "::error::a crash report was written during the smoke run:"
+    cat "$state"/crash-reports/*.txt >&2 || true
+    exit 1
+fi
+say "no crash reports"
+
+# 6. The screenshot a human can check later.
+import -window root "$output/screenshot-linux.png" || true
+[ -s "$output/screenshot-linux.png" ] || fail "no screenshot was written"
+say "screenshot: $output/screenshot-linux.png"
+
+# 7. Graceful close: closing the wizard window ends the process
+#    cleanly (exit code 0), exactly like a user canceling setup.
+wmctrl -i -c "$wizard"
+deadline=$(( $(date +%s) + 20 ))
+while kill -0 "$app_pid" 2>/dev/null && [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep 0.5
+done
+if kill -0 "$app_pid" 2>/dev/null; then
+    kill -TERM "$app_pid" 2>/dev/null || true
+    fail "the process did not exit after the wizard window was closed"
+fi
+wait "$app_pid"
+say "the app exited cleanly"
+say 'PASS: the packaged Linux app starts, shows the wizard and closes cleanly'
+
+INNER

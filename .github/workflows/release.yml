@@ -249,7 +249,7 @@ jobs:
             fi
           done
 
-      - name: Pack win (framework-dependent with .NET 10 and VC++ prerequisites, Setup + MSI)
+      - name: Pack win (framework-dependent with the bundled prerequisites, Setup + MSI)
         shell: pwsh
         run: >
           powershell -File scripts/release/pack-windows.ps1
@@ -257,12 +257,12 @@ jobs:
           -Channel "win$env:CHANNEL_SUFFIX"
           -PackDir publish/win-x64
           -OutputDir releases
-          -Framework "net10.0-x64-runtime,vcredist143-x64"
+          -Prerequisites
           -Msi
           -ReleaseNotes release-notes.md
           -SignArgs "${{ secrets.VPK_SIGN_ARGS }}"
 
-      - name: Pack win-sc (self-contained variant, never combined with --framework)
+      - name: Pack win-sc (self-contained variant, no bundled prerequisites, ADR 0008)
         shell: pwsh
         run: >
           powershell -File scripts/release/pack-windows.ps1
@@ -566,11 +566,85 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # The packaged-GUI proof: no release - not even a dry run - is
+  # complete until the real packed installer has been installed and
+  # started on a runner (scripts/smoke/README.md). The jobs consume the
+  # pack jobs' artifacts; the publish job waits for them.
+  smoke-windows:
+    name: packaged GUI smoke (windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    needs: [prepare, pack-windows]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Download the packed release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-windows
+          path: releases
+
+      - name: Run the packaged-GUI smoke test
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/smoke/windows.ps1 -PackageDir releases
+
+      - name: Upload the smoke evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-windows
+          path: smoke-output/*
+          if-no-files-found: warn
+          retention-days: 3
+
+  smoke-linux:
+    name: packaged GUI smoke (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [prepare, pack-linux]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install the virtual display and window tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xdotool wmctrl imagemagick openbox squashfs-tools
+
+      - name: Download the packed release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux
+          path: releases
+
+      - name: Run the packaged-GUI smoke test
+        run: bash scripts/smoke/linux.sh releases
+
+      - name: Upload the smoke evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-linux
+          path: smoke-output/*
+          if-no-files-found: warn
+          retention-days: 3
+
   publish:
     name: checksums, SBOM, notices, provenance, GitHub release
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: [prepare, pack-windows, pack-linux, pack-macos, catalog]
+    needs: [prepare, pack-windows, pack-linux, pack-macos, catalog, smoke-windows, smoke-linux]
     permissions:
       contents: write
       id-token: write
