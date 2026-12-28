@@ -6,6 +6,33 @@ tags via MinVer.
 
 ## [0.2.0] - unreleased
 
+### Fixed - the startup crash, the missing icon and the blind suite
+
+- The installed app no longer dies before any window appears: a
+  hand-written `InitializeComponent()` in the startup windows shadowed
+  the XAML compiler's generated one, so the named-control fields were
+  never assigned and the first splash threw a `NullReferenceException`
+  with no window, no log and no exit code. The generated method owns
+  the windows again (ADR 0018).
+- A crash can no longer be silent: every unhandled exception becomes
+  a redacted crash report (`<state root>/crash-reports/`, with
+  fallbacks) and a native message box, and the process exits with the
+  distinct code 70 (ADR 0018).
+- Every window - splash, failure, main, wizard and dialogs - shows the
+  product icon, and `EnJiin.exe` carries an embedded icon resource so
+  the taskbar and the shortcuts stop showing the generic one
+  (ADR 0018).
+- The nightly and release channels pack the same Windows prerequisites
+  (the .NET 10 x64 runtime and the Visual C++ 2022 Redistributable);
+  the list lives once, in the pack script, and the Setup.exe shows the
+  product splash while it installs (ADR 0019).
+- The suite is no longer blind to the product: every pull request
+  constructs every window and view headlessly, renders the splash, the
+  failure window and the wizard to non-blank images, and launches the
+  real packed installer on a desktop session to prove a window, the
+  first-run wizard, no crash report and a clean exit - before the
+  nightly or release publish step may run (ADR 0018).
+
 ### Added - Phase 3 (the first run, provable updates, data safety)
 
 - The first-run wizard: welcome, storage locations (validated:

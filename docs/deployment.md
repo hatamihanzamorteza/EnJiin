@@ -4,16 +4,29 @@ How the application lands on a machine and where it keeps its data.
 
 ## Install
 
-- **Windows x64 (primary)**: run `EnJiin-win-Setup.exe`. Installs
-  per-user (no administrator rights), adds Start Menu and Desktop
-  shortcuts, and appears in Add/Remove Programs. The installer checks
-  for a .NET 10 x64 runtime and installs one only when missing (ADR
-  0008). Locked-down or offline machines: use
-  `EnJiin-win-sc-Setup.exe` (self-contained, zero prerequisites).
-  IT-managed machines: the MSI installs machine-wide.
+- **Windows x64 (primary)**: run `EnJiin-win-Setup.exe`. The installer
+  is one-click by design: it asks no questions, installs per-user (no
+  administrator rights) to `%LocalAppData%\EnJiin`, adds Start Menu
+  and Desktop shortcuts, shows the product splash while it works, and
+  launches the app. It bundles both prerequisites - the .NET 10 x64
+  runtime and the Visual C++ 2022 Redistributable x64 that the native
+  SkiaSharp/ANGLE and PostgreSQL binaries need - and installs each
+  only when missing (ADR 0008, ADR 0019). The questions that matter -
+  where data lives and what may be downloaded - belong to the
+  first-run wizard, which opens on the first launch. Scripted
+  installs use the documented flags: `--silent` (no dialogs, no
+  auto-launch), `--installto <dir>`, `--verbose`, `--log <file>`.
+  Locked-down or offline machines: use `EnJiin-win-sc-Setup.exe`
+  (self-contained, zero prerequisites). IT-managed machines: the MSI
+  installs machine-wide (`--instLocation PerMachine`;
+  `VELOPACK_INSTALLDIR` overrides the directory). Every release and
+  nightly build has been installed and started by the packaged-GUI
+  smoke tests before it was published (ADR 0018).
 - **Linux x64 (experimental)**: make `EnJiin.AppImage` executable and
-  run it.
-- **macOS (experimental)**: open the osx zip, drag to Applications.
+  run it. The AppImage bundles the product icon for the desktop
+  entry; no prerequisites - the package is self-contained.
+- **macOS (experimental)**: run the `EnJiin-osx-arm64-Setup.pkg`
+  (the portable zip works too). The .pkg asks where to install.
 
 Uninstall removes the application files only. The workspace, the
 component store and the database state live outside the app folder and
@@ -38,8 +51,9 @@ what the selected database mode needs:
 
 | Location | Default | Contents |
 | --- | --- | --- |
-| State root | OS standard (Windows: `%LOCALAPPDATA%\EnJiin`, macOS: `~/Library/Application Support/EnJiin`, Linux: `~/.local/share/EnJiin`) | settings, logs, the managed database cluster, update state |
-| Components root | `<state root>/../components` or policy | the managed component store (`postgresql/17.12.0/...`) |
+| Anchor | `<per-user local data>/EnJiinData` (Windows: `%LOCALAPPDATA%\EnJiinData`, macOS: `~/Library/Application Support/EnJiinData`, Linux: `~/.local/share/EnJiinData`) | only `bootstrap.json`, the pointer naming the three roots below (ADR 0015) |
+| State root | `<anchor>/state` | settings, logs, the managed database cluster, update state, crash reports (`crash-reports/`) |
+| Components root | `<anchor>/components` or policy | the managed component store (`postgresql/17.12.0/...`) |
 | Workspace | Documents/EnJiin | your game projects |
 
 An update replaces **only the application folder**; none of the three

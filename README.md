@@ -36,11 +36,21 @@ workflows) will operate on.
 
 **Windows x64** (primary, fully verified): download
 `EnJiin-win-Setup.exe` from the [releases](https://github.com/hatamihanzamorteza/EnJiin/releases)
-page and run it - no administrator rights needed. The installer checks
-for the .NET 10 runtime and installs it only if missing. Locked-down
-machines: the self-contained `EnJiin-win-sc-Setup.exe` needs nothing;
-IT-managed machines: the MSI. Linux (AppImage) and macOS packages are
-built and published but labelled **experimental** until verified on
+page and run it. The installer is one-click by design: it asks no
+questions, installs per-user (no administrator rights) to
+`%LocalAppData%\EnJiin`, creates the Desktop and Start Menu
+shortcuts, shows the product splash while it works, and launches the
+app. It bundles the prerequisites it may need - the .NET 10 x64 runtime
+and the Visual C++ 2022 Redistributable - and installs each only when
+missing. The first-run wizard (not the installer) asks the questions
+that matter: where data lives and what may be downloaded.
+
+Installer flags for scripts: `--silent` (no dialogs, no auto-launch),
+`--installto <dir>`, `--verbose`, `--log <file>`. Locked-down
+machines: the self-contained `EnJiin-win-sc-Setup.exe` needs nothing.
+IT-managed machines: the per-machine MSI (`VELOPACK_INSTALLDIR`
+overrides the install directory). Linux (AppImage) and macOS packages
+are built and published but labelled **experimental** until verified on
 real hardware.
 
 On first run EnJiin provisions a private PostgreSQL cluster under its
@@ -48,7 +58,9 @@ own data directory (an existing PostgreSQL installation is detected and
 reused for its binaries). The app updates itself from the repository's
 releases; data and downloaded components survive every update. Full
 details: [docs/deployment.md](docs/deployment.md). Command line:
-`EnJiin diagnose`, `EnJiin components list`.
+`EnJiin diagnose`, `EnJiin components list`. The eight-step install
+check a human can run in two minutes:
+[docs/qa/install-check.md](docs/qa/install-check.md).
 
 > No release with installers has been published yet (Phase 2); until
 > the owner completes the release runbook the releases page carries
@@ -60,7 +72,7 @@ Prerequisites: .NET SDK 10 (see `global.json`), Docker for the
 development database.
 
 ```bash
-git clone https://github.com/hhatamihanzamorteza/EnJiin.git
+git clone https://github.com/hatamihanzamorteza/EnJiin.git
 cd EnJiin
 docker compose up -d          # PostgreSQL for development
 dotnet run --project src/GameStudio.Desktop
