@@ -1092,6 +1092,110 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         };
     }
 
+    /// <inheritdoc />
+    public async Task<ComponentStatus> DownloadToAsync(
+        string id,
+        string targetFolder,
+        CancellationToken cancellationToken,
+        IProgress<ComponentDownloadProgress>? progress = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetFolder);
+
+        var requirement = _manifest.Find(ComponentId.Parse(id))
+            ?? throw new ArgumentException($"This build does not declare the component '{id}'.", nameof(id));
+
+        if (_policy.Offline == true)
+        {
+            return Unusable(requirement,
+                "This machine is set to work offline, so nothing can be downloaded. " +
+                "Import the component from a file, or point at an existing installation.");
+        }
+
+        var catalog = await SelectCatalogAsync(cancellationToken).ConfigureAwait(false);
+        if (catalog is null)
+        {
+            return Unusable(requirement,
+                "No download list is available in this build, so nothing can be downloaded. " +
+                "Install the component manually and point the application at it, or import it from a file.");
+        }
+
+        var entry = catalog.Catalog.Find(requirement.Id);
+        if (entry is null)
+        {
+            return Unusable(requirement, "The component is required by this build but is not in the download list.");
+        }
+
+        var selection = ComponentResolver.SelectForAcquisition(
+            requirement, entry, RequiredMajor(requirement.Id), _runtimeIdProvider());
+        if (selection is null)
+        {
+            var majorNote = RequiredMajor(requirement.Id) is { } major
+                ? $" for major version {major} (the local data directory belongs to that major)"
+                : string.Empty;
+            return Unusable(requirement,
+                $"The download list has no version of '{requirement.Id}' matching {requirement.Range}{majorNote} for this platform.");
+        }
+
+        var (version, artefact) = selection.Value;
+
+        // The same anti-rollback gate a store download passes: a machine
+        // that already holds a newer version never installs an older one,
+        // whichever folder the download would land in.
+        var newestInstalled = _store.FindAll(requirement.Id)
+            .Select(stored => stored.Version)
+            .OrderByDescending(candidate => candidate)
+            .FirstOrDefault();
+        if (newestInstalled is not null && newestInstalled.CompareTo(version) > 0)
+        {
+            return Unusable(requirement,
+                $"This machine already has '{requirement.Id}' {newestInstalled}, which is newer than the " +
+                $"{version} the download list offers; a component never rolls back to an older version. " +
+                "Remove the newer installation first (Settings > Storage) if that is really intended.");
+        }
+
+        var install = await Acquirer()
+            .InstallToDirectoryAsync(
+                requirement.Id,
+                version,
+                artefact,
+                targetFolder.Trim(),
+                cancellationToken,
+                progress is null ? null : new Progress<long>(bytes =>
+                    progress.Report(new ComponentDownloadProgress(id, version.ToString(), bytes, artefact.Size))))
+            .ConfigureAwait(false);
+
+        if (!install.IsUsable)
+        {
+            return Unusable(requirement, install.Message ?? $"Downloading '{requirement.Id}' {version} failed.");
+        }
+
+        var folder = install.InstallPath!;
+        var binDirectory = Path.GetDirectoryName(
+            Path.Combine(folder, artefact.EntryPoint.Replace('/', Path.DirectorySeparatorChar)))!;
+        if (requirement.HealthCheck is { } healthy
+            && !await Acquirer().RunHealthCheckAsync(folder, binDirectory, healthy).ConfigureAwait(false))
+        {
+            return Unusable(requirement,
+                $"'{requirement.Id}' {version} was downloaded into '{folder}' but its health check " +
+                "failed. The folder is kept; run the diagnostics command for details.");
+        }
+
+        _logger?.LogInformation(
+            "Downloaded '{Id}' {Version} into the user-chosen folder '{Folder}'.",
+            requirement.Id.Value,
+            version,
+            folder);
+
+        return new ComponentStatus(
+            requirement.Id.Value,
+            version.ToString(),
+            Application.ComponentOrigin.External,
+            folder,
+            IsUsable: true,
+            $"Downloaded into {folder}. This folder is now the component's location; EnJiin never modifies it afterwards.",
+            BinDirectory: binDirectory);
+    }
+
     /// <summary>
     /// Maps the component library's scan report to the application
     /// port's shape, so the UI and CLI never depend on the library.

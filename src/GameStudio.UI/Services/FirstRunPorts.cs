@@ -10,10 +10,19 @@ namespace GameStudio.UI.Services;
 /// <param name="Storage">The resolved storage roots the user confirmed.</param>
 /// <param name="Settings">The settings as they should be persisted, including the database mode and component paths.</param>
 /// <param name="ExternalConnectionString">The external connection string to store, when external mode was selected; null keeps any stored secret.</param>
+/// <param name="DownloadFolders">The folders consented downloads unpack into, by component id, when the user chose a folder other than the components root. Downloads whose folder stayed the default install into the managed store and are not listed.</param>
 public sealed record FirstRunChoices(
     ResolvedStorage Storage,
     AppSettings Settings,
-    string? ExternalConnectionString);
+    string? ExternalConnectionString,
+    IReadOnlyDictionary<string, string>? DownloadFolders = null)
+{
+    /// <summary>Gets the download folders as a never-null map.</summary>
+    public IReadOnlyDictionary<string, string> Downloads => DownloadFolders ?? EmptyFolders;
+
+    private static readonly IReadOnlyDictionary<string, string> EmptyFolders =
+        new Dictionary<string, string>(StringComparer.Ordinal);
+}
 
 /// <summary>
 /// The outcome of provisioning after the user confirmed the choices:

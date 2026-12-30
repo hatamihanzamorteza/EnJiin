@@ -331,6 +331,15 @@ public sealed class HeadlessFirstRunTests : IDisposable
         {
             return Task.FromResult(new ComponentStatus(id, version, ComponentOrigin.Managed, null, true, "Imported."));
         }
+
+        public Task<ComponentStatus> DownloadToAsync(
+            string id,
+            string targetFolder,
+            CancellationToken cancellationToken,
+            IProgress<ComponentDownloadProgress>? progress = null)
+        {
+            return Task.FromResult(new ComponentStatus(id, "17.5.0", ComponentOrigin.External, targetFolder, true, $"Downloaded into {targetFolder}."));
+        }
     }
 
     private sealed class FakeProvisioner : IFirstRunProvisioner

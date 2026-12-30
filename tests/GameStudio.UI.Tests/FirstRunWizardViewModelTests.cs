@@ -199,10 +199,19 @@ public sealed class FirstRunWizardViewModelTests : IDisposable
 
         var row = Assert.Single(wizard.Components.Rows);
         var existing = Path.Combine(_harness.Root, "postgres-install");
+
+        // The picker path is probed immediately; the folder must hold a
+        // usable installation before the choice persists.
+        _harness.Components.ProbePathResult = new ComponentPathProbe(
+            true,
+            "17.5.0",
+            $"Found postgresql 17.5.0 at {existing}.",
+            ComponentScanReport.Empty("postgresql"));
         _harness.Picker.QueueFolder(existing);
         await wizard.Components.UseExistingCommand.ExecuteAsync(row);
 
         Assert.Equal(existing, row.UserDirectory);
+        Assert.True(row.UserDirectoryUsable);
         Assert.True(row.IsSatisfied);
         Assert.Equal(0, wizard.Components.ConsentedDownloadBytes);
 
@@ -533,6 +542,187 @@ public sealed class FirstRunWizardViewModelTests : IDisposable
 
         var saved = harness.Settings.Load();
         Assert.Null(saved.ComponentConsents);
+    }
+
+    [Fact]
+    public async Task A_found_installation_is_applied_with_one_click_and_persists()
+    {
+        var wizard = _harness.Wizard();
+        var existing = Path.Combine(_harness.Root, "postgres-install");
+        _harness.Components.Plans =
+        [
+            new ComponentPlan(
+                "postgresql",
+                ComponentPlanState.WillDownload,
+                "17.5.0",
+                ComponentOrigin.Managed,
+                Path: null,
+                25_000_000,
+                "Not installed; the catalog offers 17.5.0.",
+                Scan: new ComponentScanReport(
+                    "postgresql",
+                    [
+                        new ComponentScanProbe("folder", existing, "found"),
+                    ],
+                    [
+                        new ComponentScanInstallation(
+                            Path.Combine(existing, "bin", "postgres.exe"),
+                            "17.5.0",
+                            ComponentScanFit.Usable,
+                            "inside the required range"),
+                    ])),
+        ];
+        await wizard.NextCommand.ExecuteAsync(null);
+        await wizard.NextCommand.ExecuteAsync(null);
+
+        var row = Assert.Single(wizard.Components.Rows);
+        Assert.True(row.HasScan);
+        Assert.Contains("Where I looked (1 locations)", row.ScanHeader, StringComparison.Ordinal);
+
+        // The live validation re-probes the applied folder, so the fake
+        // answers usable for it.
+        _harness.Components.ProbePathResult = new ComponentPathProbe(
+            true,
+            "17.5.0",
+            $"Found postgresql 17.5.0 at {Path.Combine(existing, "bin")}.",
+            ComponentScanReport.Empty("postgresql"));
+
+        var installation = Assert.Single(row.FoundInstallations);
+        Assert.True(installation.IsUsable);
+        row.UseFoundCommand.Execute(installation);
+
+        Assert.Equal(Path.Combine(existing, "bin"), row.UserDirectory);
+        Assert.True(row.UserDirectoryUsable);
+        Assert.True(row.IsSatisfied);
+
+        // The one-click choice persists like a picked folder.
+        await wizard.NextCommand.ExecuteAsync(null);
+        await wizard.NextCommand.ExecuteAsync(null);
+        await wizard.Provisioning.CurrentRun;
+        var persisted = _harness.Settings.Load();
+        Assert.Equal(Path.Combine(existing, "bin"), persisted.ComponentPaths!["postgresql"]);
+    }
+
+    [Fact]
+    public async Task A_consent_with_a_chosen_download_folder_flows_to_provisioning_and_settings()
+    {
+        var wizard = _harness.Wizard();
+        _harness.Components.Plans =
+        [
+            new ComponentPlan(
+                "postgresql",
+                ComponentPlanState.WillDownload,
+                "17.5.0",
+                ComponentOrigin.Managed,
+                Path: null,
+                25_000_000,
+                "Not installed; the catalog offers 17.5.0."),
+        ];
+        await wizard.NextCommand.ExecuteAsync(null);
+        await wizard.NextCommand.ExecuteAsync(null);
+
+        var row = Assert.Single(wizard.Components.Rows);
+        Assert.Equal(_harness.ComponentsRoot, row.DownloadFolder);
+        Assert.False(row.DownloadFolderChanged);
+
+        var chosen = Path.Combine(_harness.Root, "my-downloads", "postgresql");
+        _harness.Picker.QueueFolder(chosen);
+        await wizard.Components.ChooseDownloadFolderCommand.ExecuteAsync(row);
+
+        Assert.Equal(chosen, row.DownloadFolder);
+        Assert.True(row.DownloadFolderChanged);
+        row.DownloadConsented = true;
+        Assert.Equal(chosen, wizard.Components.DownloadFolders["postgresql"]);
+
+        await wizard.NextCommand.ExecuteAsync(null);
+        await wizard.NextCommand.ExecuteAsync(null);
+        await wizard.Provisioning.CurrentRun;
+
+        // The provisioning attempt carries the chosen folder, and the
+        // settings record it as the component's future location.
+        var choices = Assert.Single(_harness.Provisioner.Attempts);
+        Assert.Equal(chosen, choices.Downloads["postgresql"]);
+        var persisted = _harness.Settings.Load();
+        Assert.Equal(chosen, persisted.ComponentPaths!["postgresql"]);
+    }
+
+    [Fact]
+    public async Task A_typed_folder_is_validated_and_blocks_the_step_until_usable()
+    {
+        var wizard = _harness.Wizard();
+        _harness.Components.Plans =
+        [
+            new ComponentPlan(
+                "postgresql",
+                ComponentPlanState.WillDownload,
+                "17.5.0",
+                ComponentOrigin.Managed,
+                Path: null,
+                25_000_000,
+                "Not installed; the catalog offers 17.5.0."),
+        ];
+        await wizard.NextCommand.ExecuteAsync(null);
+        await wizard.NextCommand.ExecuteAsync(null);
+
+        var row = Assert.Single(wizard.Components.Rows);
+        row.UserDirectory = Path.Combine(_harness.Root, "not-there");
+        await wizard.Components.RecheckDirectoryCommand.ExecuteAsync(row);
+
+        Assert.False(row.UserDirectoryUsable);
+        Assert.StartsWith("Not usable: ", row.UserDirectoryVerdict, StringComparison.Ordinal);
+
+        await wizard.NextCommand.ExecuteAsync(null);
+        Assert.Equal(2, wizard.CurrentIndex);
+        Assert.Contains("The folder given for 'postgresql' is not usable", wizard.StatusMessage, StringComparison.Ordinal);
+
+        // A folder that probes usable unblocks the step.
+        var good = Path.Combine(_harness.Root, "good-install");
+        _harness.Components.ProbePathResult = new ComponentPathProbe(
+            true,
+            "17.5.0",
+            $"Found postgresql 17.5.0 at {good}.",
+            ComponentScanReport.Empty("postgresql"));
+        row.UserDirectory = good;
+        await wizard.Components.RecheckDirectoryCommand.ExecuteAsync(row);
+
+        Assert.True(row.UserDirectoryUsable);
+        await wizard.NextCommand.ExecuteAsync(null);
+        Assert.Equal(3, wizard.CurrentIndex);
+    }
+
+    [Fact]
+    public async Task An_advanced_address_download_is_verified_through_the_service()
+    {
+        var wizard = _harness.Wizard();
+        _harness.Components.Plans =
+        [
+            new ComponentPlan(
+                "postgresql",
+                ComponentPlanState.NotAvailable,
+                Version: null,
+                Origin: null,
+                Path: null,
+                DownloadSizeBytes: null,
+                "The catalog could not be reached; an existing installation, an offline import or an address with its hash can still be used."),
+        ];
+        await wizard.NextCommand.ExecuteAsync(null);
+        await wizard.NextCommand.ExecuteAsync(null);
+
+        var row = Assert.Single(wizard.Components.Rows);
+        wizard.Components.ToggleAdvancedCommand.Execute(row);
+        Assert.True(row.IsAdvancedOpen);
+
+        // The offered version prefills the advanced form.
+        Assert.Equal(string.Empty, row.AdvancedVersion);
+
+        await wizard.Components.ConfirmAdvancedCommand.ExecuteAsync(row);
+        Assert.Contains("needs the download address and its SHA-256", wizard.Components.StatusMessage, StringComparison.Ordinal);
+
+        row.AdvancedUrl = "https://example.com/postgresql-17.5.0.zip";
+        row.AdvancedSha256 = "not-a-hash";
+        row.AdvancedVersion = "17.5.0";
+        await wizard.Components.ConfirmAdvancedCommand.ExecuteAsync(row);
+        Assert.Single(_harness.Components.UrlImports);
     }
 
     private sealed class WizardHarness : IDisposable

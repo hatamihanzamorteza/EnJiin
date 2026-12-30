@@ -119,7 +119,13 @@ public enum ComponentScanFit
 /// <param name="Location">The concrete location, ready to show to a user.</param>
 /// <param name="Result">What the probe found.</param>
 /// <param name="Detail">Optional extra context, for example the version found.</param>
-public sealed record ComponentScanProbe(string Kind, string Location, string Result, string? Detail = null);
+public sealed record ComponentScanProbe(string Kind, string Location, string Result, string? Detail = null)
+{
+    /// <summary>Gets the one-line display of this probe for the "Where I looked" list.</summary>
+    public string Display => Detail is null
+        ? $"{Kind}: {Location} - {Result}"
+        : $"{Kind}: {Location} - {Result} ({Detail})";
+}
 
 /// <summary>
 /// One installation the scan found, with how it fits the requirement.
@@ -136,7 +142,25 @@ public sealed record ComponentScanInstallation(
     ComponentScanFit Fit,
     string Detail,
     string? ArchitectureNote = null,
-    string SourceKind = "folder");
+    string SourceKind = "folder")
+{
+    /// <summary>Gets the one-line display of this installation: version and location.</summary>
+    public string Display => $"{Version ?? "unknown version"} at {ExecutablePath}";
+
+    /// <summary>Gets whether this installation can be used by this build.</summary>
+    public bool IsUsable => Fit == ComponentScanFit.Usable;
+
+    /// <summary>Gets the plain-language fit of this installation, ready to show next to it.</summary>
+    public string FitLabel => Fit switch
+    {
+        ComponentScanFit.Usable => "usable",
+        ComponentScanFit.TooOld => "too old for this build",
+        ComponentScanFit.TooNew => "too new for this build",
+        ComponentScanFit.DifferentMajorThanData => "different major than your existing data",
+        ComponentScanFit.NotRunnable => "did not run (wrong architecture or damaged)",
+        _ => "unknown fit",
+    };
+}
 
 /// <summary>
 /// The structured result of scanning this machine for one requirement:
@@ -360,6 +384,26 @@ public interface IComponentService
         string sha256,
         string entryPoint,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Downloads one requirement from the catalog into a folder the user
+    /// chose, verifies the bytes against the catalog's SHA-256, extracts
+    /// the archive there and health-checks the result - without touching
+    /// the managed store. The folder becomes the component's location
+    /// (recorded like a user-chosen path); after this one download EnJiin
+    /// never modifies it again. The caller is responsible for the user's
+    /// consent, exactly like the wizard's ticked download box.
+    /// </summary>
+    /// <param name="id">The component identifier.</param>
+    /// <param name="targetFolder">The folder the archive is unpacked into; it is created when it does not exist.</param>
+    /// <param name="cancellationToken">Cancels the download and extraction.</param>
+    /// <param name="progress">Receives live download progress; null logs nothing extra.</param>
+    /// <returns>The status after the download: usable with the folder it landed in, or the exact failure and what to do next.</returns>
+    Task<ComponentStatus> DownloadToAsync(
+        string id,
+        string targetFolder,
+        CancellationToken cancellationToken,
+        IProgress<ComponentDownloadProgress>? progress = null);
 
     /// <summary>
     /// Describes the catalog this run uses, for diagnostics: the source

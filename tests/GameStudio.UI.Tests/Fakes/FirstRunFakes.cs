@@ -264,10 +264,14 @@ internal sealed class FakeComponentService : IComponentService
                 .ToList());
     }
 
+    /// <summary>Gets or sets the verdict <see cref="ProbePathAsync"/> returns; null keeps the not-found default.</summary>
+    public ComponentPathProbe? ProbePathResult { get; set; }
+
     /// <inheritdoc />
     public Task<ComponentPathProbe> ProbePathAsync(string id, string path, CancellationToken cancellationToken)
     {
-        return Task.FromResult(new ComponentPathProbe(false, null, $"No component found at '{path}'.", ComponentScanReport.Empty(id)));
+        return Task.FromResult(ProbePathResult
+            ?? new ComponentPathProbe(false, null, $"No component found at '{path}'.", ComponentScanReport.Empty(id)));
     }
 
     /// <summary>Gets the (id, version, url, sha256) tuples imported from addresses so far.</summary>
@@ -293,5 +297,28 @@ internal sealed class FakeComponentService : IComponentService
     {
         UrlImports.Add((id, version, url, sha256));
         return Task.FromResult(UrlImportResult);
+    }
+
+    /// <summary>Gets the (id, folder) downloads recorded so far.</summary>
+    public List<(string Id, string Folder)> FolderDownloads { get; } = [];
+
+    /// <summary>Gets or sets the status returned by <see cref="DownloadToAsync"/>.</summary>
+    public ComponentStatus FolderDownloadResult { get; set; } = new(
+        "postgresql",
+        null,
+        null,
+        null,
+        IsUsable: false,
+        "Not downloaded yet.");
+
+    /// <inheritdoc />
+    public Task<ComponentStatus> DownloadToAsync(
+        string id,
+        string targetFolder,
+        CancellationToken cancellationToken,
+        IProgress<ComponentDownloadProgress>? progress = null)
+    {
+        FolderDownloads.Add((id, targetFolder));
+        return Task.FromResult(FolderDownloadResult);
     }
 }

@@ -38,7 +38,7 @@ public sealed class DatabaseChoicePersisterTests : IDisposable
     public async Task SaveAsync_switches_the_database_mode_in_the_settings_file()
     {
         await DatabaseChoicePersister.SaveAsync(
-            _settings, _secrets, Current(), DatabaseMode.External, externalConnectionString: string.Empty, postgresDirectory: string.Empty);
+            _settings, _secrets, Current(), DatabaseMode.External, externalConnectionString: string.Empty, NoDirectories());
 
         Assert.Equal(DatabaseMode.External, _settings.Load().DatabaseMode);
     }
@@ -49,7 +49,7 @@ public sealed class DatabaseChoicePersisterTests : IDisposable
         var connectionString = "Host=db.local;Port=5432;Database=gamestudio;Username=enjiin;Password=hunter2";
 
         await DatabaseChoicePersister.SaveAsync(
-            _settings, _secrets, Current(), DatabaseMode.External, connectionString, postgresDirectory: string.Empty);
+            _settings, _secrets, Current(), DatabaseMode.External, connectionString, NoDirectories());
 
         Assert.Equal(connectionString, await _secrets.LoadAsync(SecretKeys.ExternalDatabase));
 
@@ -64,7 +64,7 @@ public sealed class DatabaseChoicePersisterTests : IDisposable
         await _secrets.SaveAsync(SecretKeys.ExternalDatabase, "Host=existing;Port=5432");
 
         await DatabaseChoicePersister.SaveAsync(
-            _settings, _secrets, Current(), DatabaseMode.External, "   ", postgresDirectory: string.Empty);
+            _settings, _secrets, Current(), DatabaseMode.External, "   ", NoDirectories());
 
         Assert.Equal("Host=existing;Port=5432", await _secrets.LoadAsync(SecretKeys.ExternalDatabase));
     }
@@ -75,7 +75,7 @@ public sealed class DatabaseChoicePersisterTests : IDisposable
         await _secrets.SaveAsync(SecretKeys.ExternalDatabase, "Host=existing;Port=5432");
 
         await DatabaseChoicePersister.SaveAsync(
-            _settings, _secrets, Current(), DatabaseMode.Managed, "Host=stale;Port=5432", postgresDirectory: string.Empty);
+            _settings, _secrets, Current(), DatabaseMode.Managed, "Host=stale;Port=5432", NoDirectories());
 
         // Switching back to managed never touches the secret: the user
         // may switch again without re-entering it.
@@ -83,14 +83,32 @@ public sealed class DatabaseChoicePersisterTests : IDisposable
     }
 
     [Fact]
-    public async Task SaveAsync_points_the_postgresql_requirement_at_a_user_chosen_directory()
+    public async Task SaveAsync_points_a_requirement_at_a_user_chosen_directory()
     {
         var directory = Path.Combine(_stateRoot, "postgres-install");
 
         await DatabaseChoicePersister.SaveAsync(
-            _settings, _secrets, Current(), DatabaseMode.Managed, string.Empty, directory);
+            _settings, _secrets, Current(), DatabaseMode.Managed, string.Empty,
+            new Dictionary<string, string> { ["postgresql"] = directory });
 
         Assert.Equal(directory, _settings.Load().ComponentPaths!["postgresql"]);
+    }
+
+    [Fact]
+    public async Task SaveAsync_keeps_directories_of_other_components_and_adds_new_ones()
+    {
+        var current = Current() with
+        {
+            ComponentPaths = new Dictionary<string, string> { ["another"] = "/opt/other" },
+        };
+
+        await DatabaseChoicePersister.SaveAsync(
+            _settings, _secrets, current, DatabaseMode.Managed, string.Empty,
+            new Dictionary<string, string> { ["postgresql"] = "/opt/postgres" });
+
+        var paths = _settings.Load().ComponentPaths!;
+        Assert.Equal("/opt/postgres", paths["postgresql"]);
+        Assert.Equal("/opt/other", paths["another"]);
     }
 
     [Fact]
@@ -102,10 +120,14 @@ public sealed class DatabaseChoicePersisterTests : IDisposable
         };
 
         await DatabaseChoicePersister.SaveAsync(
-            _settings, _secrets, current, DatabaseMode.Managed, string.Empty, postgresDirectory: string.Empty);
+            _settings, _secrets, current, DatabaseMode.Managed, string.Empty,
+            new Dictionary<string, string> { ["postgresql"] = string.Empty });
 
         Assert.Null(_settings.Load().ComponentPaths);
     }
+
+    private static IReadOnlyDictionary<string, string> NoDirectories() =>
+        new Dictionary<string, string>();
 
     /// <inheritdoc />
     public void Dispose()

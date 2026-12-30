@@ -50,6 +50,13 @@ public sealed class StartupFirstRunProvisioner : IFirstRunProvisioner
 
         var pipeline = new StartupPipeline(
         [
+            // Downloads the user pointed at their own folder are
+            // installed there first, so the reconciliation that follows
+            // resolves them like any user-chosen installation. Rows
+            // that kept the default folder download through the
+            // reconcile step below.
+            new ChosenFolderDownloadStep(choices.Downloads),
+
             // The wizard's ticked download boxes - or the command line's
             // --accept-defaults - are the explicit consent to every
             // download provisioning needs; nothing asks again.
