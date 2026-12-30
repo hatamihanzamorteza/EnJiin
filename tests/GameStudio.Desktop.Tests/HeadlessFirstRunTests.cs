@@ -303,6 +303,11 @@ public sealed class HeadlessFirstRunTests : IDisposable
             return 0;
         }
 
+        public string DescribeCatalog()
+        {
+            return "baseline (sequence 1, signed: True)";
+        }
+
         public Task<IReadOnlyList<ComponentScanReport>> ScanAsync(
             DatabaseMode databaseMode,
             CancellationToken cancellationToken,

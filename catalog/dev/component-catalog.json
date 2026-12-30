@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 2,
+  "sequence": 1798631650,
+  "generatedUtc": "2026-12-27T15:01:04+00:00",
+  "expiresUtc": null,
+  "development": true,
+  "components": [
+    {
+      "id": "postgresql",
+      "kind": "service",
+      "description": "The database that stores projects, characters and world entries. The managed local instance runs it without any setup; only needed when the managed database is selected.",
+      "versions": [
+        {
+          "version": "17.12.0",
+          "licence": "PostgreSQL Licence (BSD-style; see https://www.postgresql.org/about/licence/)",
+          "artefacts": [
+            {
+              "runtimeId": "win-x64",
+              "url": "https://get.enterprisedb.com/postgresql/postgresql-17.12-1-windows-x64-binaries.zip",
+              "mirrors": [
+                "https://github.com/hatamihanzamorteza/EnJiin/releases/download/component-catalog/postgresql-17.12.0-win-x64.zip"
+              ],
+              "sha256": "a2cd8a774389347b70be7748ac4a37ef43cb6ee539c5fc3e85ae264b15e4a04c",
+              "size": 386263884,
+              "archiveType": "zip",
+              "entryPoint": "pgsql/bin/postgres.exe"
+            },
+            {
+              "runtimeId": "osx-x64",
+              "url": "https://get.enterprisedb.com/postgresql/postgresql-17.12-1-osx-binaries.zip",
+              "mirrors": [
+                "https://github.com/hatamihanzamorteza/EnJiin/releases/download/component-catalog/postgresql-17.12.0-osx-x64.zip"
+              ],
+              "sha256": "d63c6ff9251ed4bcb5742a8fcf5b23b64deaa1946f4164c411a5fb03d0c44380",
+              "size": 449231368,
+              "archiveType": "zip",
+              "entryPoint": "pgsql/bin/postgres"
+            }
+          ],
+          "detect": {
+            "windows": {
+              "executableName": "postgres",
+              "environmentVariables": [
+                "PGBIN",
+                "PGHOME",
+                "PGROOT"
+              ],
+              "pathCandidates": [
+                "registry:postgresql",
+                "%ProgramFiles%\\PostgreSQL\\*\\bin",
+                "%ProgramFiles(x86)%\\PostgreSQL\\*\\bin",
+                "%LocalAppData%\\Programs\\PostgreSQL\\*\\bin",
+                "%UserProfile%\\scoop\\apps\\postgresql\\current\\bin",
+                "%UserProfile%\\scoop\\apps\\postgresql\\*\\bin",
+                "%ProgramData%\\chocolatey\\lib\\postgresql*\\tools\\*\\bin",
+                "%ProgramData%\\chocolatey\\bin",
+                "%LocalAppData%\\Microsoft\\WinGet\\Links",
+                "%SystemDrive%\\PostgreSQL\\*\\bin",
+                "%SystemDrive%\\PostgreSQL\\bin",
+                "%SystemDrive%\\pgsql\\bin",
+                "drives:PostgreSQL\\*\\bin",
+                "drives:pgsql\\bin"
+              ],
+              "versionArguments": [
+                "--version"
+              ],
+              "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"
+            },
+            "linux": {
+              "executableName": "postgres",
+              "environmentVariables": [
+                "PGBIN",
+                "PGHOME",
+                "PGROOT"
+              ],
+              "pathCandidates": [
+                "/usr/lib/postgresql/*/bin",
+                "/usr/pgsql-*/bin",
+                "/usr/local/pgsql/bin",
+                "/opt/postgresql/*/bin",
+                "/opt/pgsql/bin",
+                "/usr/local/opt/postgresql*/bin",
+                "/home/linuxbrew/.linuxbrew/opt/postgresql*/bin"
+              ],
+              "versionArguments": [
+                "--version"
+              ],
+              "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"
+            },
+            "osx": {
+              "executableName": "postgres",
+              "environmentVariables": [
+                "PGBIN",
+                "PGHOME",
+                "PGROOT"
+              ],
+              "pathCandidates": [
+                "/Library/PostgreSQL/*/bin",
+                "/Applications/Postgres.app/Contents/Versions/*/bin",
+                "~/Applications/Postgres.app/Contents/Versions/*/bin",
+                "/opt/homebrew/opt/postgresql@*/bin",
+                "/opt/homebrew/opt/postgresql/bin",
+                "/usr/local/opt/postgresql@*/bin",
+                "/usr/local/opt/postgresql/bin",
+                "/opt/local/lib/postgresql*/bin",
+                "/usr/local/pgsql/bin"
+              ],
+              "versionArguments": [
+                "--version"
+              ],
+              "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"
+            }
+          },
+          "healthCheck": {
+            "path": "bin/pg_ctl",
+            "arguments": [
+              "--version"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

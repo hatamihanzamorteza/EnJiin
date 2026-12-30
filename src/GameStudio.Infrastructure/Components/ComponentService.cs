@@ -1009,11 +1009,15 @@ public sealed class ComponentService : IComponentService, IComponentLocator
     /// A short description of the catalog this run uses, for
     /// <c>components scan</c> and diagnostics.
     /// </summary>
-    /// <returns>The catalog description, or "none".</returns>
-    internal string DescribeCatalog()
+    /// <returns>The catalog description in plain words.</returns>
+    public string DescribeCatalog()
     {
-        return _loadedCatalog?.Describe()
-            ?? (_catalogDecided ? "none loaded" : "not yet needed");
+        if (!_catalogDecided)
+        {
+            SelectCatalogAsync(CancellationToken.None).GetAwaiter().GetResult();
+        }
+
+        return _loadedCatalog?.Describe() ?? "none (no embedded baseline, and the online feed is unusable)";
     }
 
     private ComponentAcquirer Acquirer() =>

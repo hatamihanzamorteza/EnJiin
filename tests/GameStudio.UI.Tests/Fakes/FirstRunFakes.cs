@@ -236,6 +236,15 @@ internal sealed class FakeComponentService : IComponentService
         return Task.FromResult(ImportResult);
     }
 
+    /// <summary>Gets or sets the catalog description returned by <see cref="DescribeCatalog"/>.</summary>
+    public string CatalogDescription { get; set; } = "baseline (sequence 1, signed: True)";
+
+    /// <inheritdoc />
+    public string DescribeCatalog()
+    {
+        return CatalogDescription;
+    }
+
     /// <inheritdoc />
     public int CollectGarbage()
     {

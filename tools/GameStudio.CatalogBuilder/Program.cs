@@ -16,7 +16,9 @@ namespace GameStudio.CatalogBuilder;
 ///       --sources catalog-sources.json \
 ///       --manifest src/GameStudio.Desktop/components.manifest.json \
 ///       --output component-catalog.json \
-///       --cache .catalog-cache
+///       --cache .catalog-cache \
+///       [--mirror-base https://github.com/.../releases/download/component-catalog] \
+///       [--sequence 1767000000] [--expires-in-days 90] [--development]
 ///
 /// For every artefact in the sources file the builder downloads the
 /// archive (into the cache, so repeated local runs do not re-download
@@ -26,9 +28,16 @@ namespace GameStudio.CatalogBuilder;
 /// because the application's acquirer would reject the install after
 /// downloading it. Detect rules and health checks are copied verbatim
 /// from the shipped requirements manifest, so the catalog can never
-/// disagree with the app about how a component is found. CI signs the
-/// output with GameStudio.CatalogSigner and uploads it as a release
-/// asset.
+/// disagree with the app about how a component is found.
+///
+/// The document carries a sequence number (default: the current unix
+/// time in seconds - monotonic across pipelines), generation and
+/// expiry timestamps, and a development flag for the unsigned local
+/// baseline. With --mirror-base the builder also lists a mirror URL for
+/// every artefact at a deterministic name under that base, so the
+/// publishing workflow can upload the verified archive there and a
+/// vendor URL that disappears never breaks a download. CI signs the
+/// output with GameStudio.CatalogSigner and publishes it.
 /// </summary>
 public static class Program
 {
@@ -61,9 +70,16 @@ public static class Program
                 built.Add(await BuildComponentAsync(source, manifest, options).ConfigureAwait(false));
             }
 
+            var generated = DateTimeOffset.UtcNow;
             var document = new Dictionary<string, object?>
             {
-                ["schemaVersion"] = 1,
+                ["schemaVersion"] = 2,
+                ["sequence"] = options.Sequence ?? generated.ToUnixTimeSeconds(),
+                ["generatedUtc"] = generated.ToString("O"),
+                ["expiresUtc"] = options.ExpiresInDays is { } days
+                    ? generated.AddDays(days).ToString("O")
+                    : null,
+                ["development"] = options.Development,
                 ["components"] = built,
             };
             var json = JsonSerializer.Serialize(document, WriteOptions);
@@ -80,7 +96,7 @@ public static class Program
             ComponentCatalog.Parse(json);
 
             await File.WriteAllTextAsync(options.OutputPath, json).ConfigureAwait(false);
-            Console.WriteLine($"Wrote {options.OutputPath}: {built.Count} component(s).");
+            Console.WriteLine($"Wrote {options.OutputPath}: {built.Count} component(s), sequence {document["sequence"]}.");
             return 0;
         }
         catch (BuilderException ex)
@@ -163,10 +179,21 @@ public static class Program
             var (size, sha256) = await HashAsync(archivePath).ConfigureAwait(false);
             VerifyEntryPoint(archivePath, archiveType, artefact.EntryPoint, id, artefact.RuntimeId!);
 
+            var mirrors = new List<string>();
+            if (!string.IsNullOrWhiteSpace(options.MirrorBase))
+            {
+                // Deterministic mirror names, so the publishing workflow
+                // uploads exactly these files and every consumer can
+                // re-derive the URL from the base.
+                var mirrorName = $"{source.Id}-{source.Version}-{artefact.RuntimeId}{Path.GetExtension(new Uri(artefact.Url!).AbsolutePath)}";
+                mirrors.Add($"{options.MirrorBase!.TrimEnd('/')}/{mirrorName}");
+            }
+
             artefacts.Add(new Dictionary<string, object?>
             {
                 ["runtimeId"] = artefact.RuntimeId,
                 ["url"] = artefact.Url,
+                ["mirrors"] = mirrors,
                 ["sha256"] = sha256,
                 ["size"] = size,
                 ["archiveType"] = source.ArchiveType,
@@ -394,7 +421,11 @@ public static class Program
         string ManifestPath,
         string OutputPath,
         string CacheDirectory,
-        bool UseCache)
+        bool UseCache,
+        string? MirrorBase,
+        long? Sequence,
+        int? ExpiresInDays,
+        bool Development)
     {
         public static Options Parse(string[] args)
         {
@@ -416,13 +447,24 @@ public static class Program
             var output = Value("--output", "component-catalog.json")!;
             var cache = Value("--cache", ".catalog-cache")!;
             var useCache = !args.Contains("--no-cache", StringComparer.Ordinal);
+            var mirrorBase = Value("--mirror-base");
+            var sequence = long.TryParse(Value("--sequence"), out var parsedSequence) ? parsedSequence : (long?)null;
+            var expiresInDays = int.TryParse(Value("--expires-in-days"), out var parsedDays) ? parsedDays : (int?)null;
+            var development = args.Contains("--development", StringComparer.Ordinal);
 
             if (!File.Exists(sources))
             {
                 throw new BuilderException($"The sources file was not found at '{sources}'.");
             }
 
-            return new Options(sources, manifest, output, cache, useCache);
+            if (mirrorBase is not null
+                && (!Uri.TryCreate(mirrorBase, UriKind.Absolute, out var uri)
+                    || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)))
+            {
+                throw new BuilderException($"The mirror base '{mirrorBase}' is not a valid URL.");
+            }
+
+            return new Options(sources, manifest, output, cache, useCache, mirrorBase, sequence, expiresInDays, development);
         }
     }
 

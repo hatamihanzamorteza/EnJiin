@@ -362,6 +362,14 @@ public interface IComponentService
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Describes the catalog this run uses, for diagnostics: the source
+    /// (embedded baseline or online refresh), the sequence number and
+    /// whether it is signed. Forces the same decision a plan would make.
+    /// </summary>
+    /// <returns>The catalog description, in plain words.</returns>
+    string DescribeCatalog();
+
+    /// <summary>
     /// Removes managed versions that are neither referenced nor among the
     /// newest kept versions.
     /// </summary>

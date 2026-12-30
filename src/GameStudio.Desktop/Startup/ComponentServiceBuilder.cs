@@ -50,7 +50,8 @@ internal static class ComponentServiceBuilder
                 new WindowsRegistryLookup()),
             MergeUserPaths(settings, policy),
             ResolveDatabaseMajorPin(stateRoot),
-            new ComponentConsentContext(settings.ComponentConsents, policy.NormalizedComponentDownloadPolicy()));
+            new ComponentConsentContext(settings.ComponentConsents, policy.NormalizedComponentDownloadPolicy()),
+            baselineProvider: BaselineCatalogResource.Read);
     }
 
     /// <summary>
