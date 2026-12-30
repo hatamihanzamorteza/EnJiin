@@ -1,6 +1,7 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using GameStudio.UI;
 using GameStudio.UI.ViewModels.FirstRun;
 
 namespace GameStudio.Desktop.FirstRun;
@@ -35,6 +36,7 @@ public sealed class FirstRunWizardWindow : Window
         CanResize = true;
         ShowInTaskbar = true;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Icon = ProductIcon.TryGetDefault();
 
         Content = new ContentControl { Content = viewModel };
         AutomationProperties.SetName((Avalonia.StyledElement)Content, "First run wizard");

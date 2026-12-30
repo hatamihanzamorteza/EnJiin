@@ -34,7 +34,7 @@ public sealed class ActivationSignalPollerTests : IDisposable
         // exits; the primary instance's poller must pick it up.
         guard.SignalExistingInstance(_directory);
 
-        var finished = await Task.WhenAny(raised.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+        var finished = await Task.WhenAny(raised.Task, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         Assert.Same(raised.Task, finished);
 
         // Consumed exactly once: the file is gone, later ticks do nothing.
@@ -53,7 +53,7 @@ public sealed class ActivationSignalPollerTests : IDisposable
             postToUi: action => action(),
             interval: TimeSpan.FromMilliseconds(25));
 
-        var finished = await Task.WhenAny(raised.Task, Task.Delay(TimeSpan.FromMilliseconds(200)));
+        var finished = await Task.WhenAny(raised.Task, Task.Delay(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken));
         Assert.NotSame(raised.Task, finished);
     }
 
@@ -72,7 +72,7 @@ public sealed class ActivationSignalPollerTests : IDisposable
 
         guard.SignalExistingInstance(_directory);
 
-        var finished = await Task.WhenAny(raised.Task, Task.Delay(TimeSpan.FromMilliseconds(200)));
+        var finished = await Task.WhenAny(raised.Task, Task.Delay(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken));
         Assert.NotSame(raised.Task, finished);
     }
 

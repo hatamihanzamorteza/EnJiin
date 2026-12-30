@@ -8,6 +8,12 @@
     <IsPackable>false</IsPackable>
     <AssemblyName>EnJiin</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Embeds the .ico into EnJiin.exe as a Win32 icon resource: the
+         executable, the taskbar, the shortcuts and the Velopack root
+         stub all show the product logo instead of the generic one.
+         vpk additionally brands Setup.exe/Update.exe with its own icon
+         option at pack time. -->
+    <ApplicationIcon>assets\enjiin-icon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,13 +23,16 @@
     <EmbeddedResource Include="components.manifest.json" />
   </ItemGroup>
 
-  <!-- The placeholder icon set (png for Linux/AppImage and the window, ico
-       for Windows, icns for macOS) ships with the app and is passed to vpk
+  <!-- The placeholder icon set (png for Linux/AppImage, ico for
+       Windows, icns for macOS) ships with the app and is passed to vpk
        at pack time. Clearly flagged placeholder art; replace before any
-       public release (scripts/make_icons.py regenerates it). -->
+       public release (scripts/make_icons.py regenerates it). The window
+       icon itself is an embedded resource of GameStudio.UI
+       (assets/enjiin-icon-256.png there), so every window - the
+       product's and the dialogs' - resolves it from any install
+       location. -->
   <ItemGroup>
     <Content Include="assets\enjiin-icon.png" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="assets\enjiin-icon-256.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- The markdown templates ship with the application next to the
