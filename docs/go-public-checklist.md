@@ -3,7 +3,7 @@
 Steps and decisions for making the repository public. Status is
 recorded honestly; nothing is claimed done that is not.
 
-## Licensing decision (made, needs the owner's signature-off)
+## Licensing decision (made, needs sign-off)
 
 The repository today is **proprietary, all rights reserved**
 (`LICENSE`). Making the source public does **not** make it open
@@ -11,7 +11,7 @@ source: "public source" is a distribution choice, not a licence
 grant. Anyone may read the code; only the licence governs copying,
 modifying and redistributing.
 
-Recommended options for the owner:
+Options to choose from:
 
 | Option | Effect |
 | --- | --- |
@@ -28,7 +28,7 @@ one). Decide **before** attracting contributions.
 - [x] Secret scanning in CI (gitleaks) plus the completed full-history
       pattern scan (no tokens or private keys; noreply commit emails).
 - [x] Supply-chain description (`docs/security/supply-chain.md`).
-- [ ] Owner rotates the personal access token that was pasted into a
+- [ ] Rotate the personal access token that was pasted into a
       chat (do this regardless of going public).
 - [x] Catalog signing key pair generated, public key embedded,
       private key stored as the `CATALOG_SIGNING_KEY` secret
@@ -37,7 +37,7 @@ one). Decide **before** attracting contributions.
       Authenticode/Trusted Signing + Developer ID).
 - [ ] Enable private vulnerability reporting on the repository.
 
-## Repository settings (owner, UI actions)
+## Repository settings (UI actions)
 
 - [ ] Branch protection on `main`: require the `ci` workflow to pass,
       require pull request reviews (at least 1), forbid force pushes,

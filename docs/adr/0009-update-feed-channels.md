@@ -6,7 +6,7 @@ Accepted (Phase D2).
 
 ## Context
 
-The feed is GitHub Releases of this repository (the owner will make it
+The feed is GitHub Releases of this repository (it will be made
 public; no separate releases repository, no private-repo access
 design). Channels: `vX.Y.Z` tags are stable, pre-release tags are beta,
 pushes to main are nightly. Unauthenticated GitHub API calls are

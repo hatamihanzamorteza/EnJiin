@@ -63,7 +63,7 @@ check a human can run in two minutes:
 [docs/qa/install-check.md](docs/qa/install-check.md).
 
 > No release with installers has been published yet (Phase 2); until
-> the owner completes the release runbook the releases page carries
+> the release runbook is completed the releases page carries
 > source tags only.
 
 ## Develop
