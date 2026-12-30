@@ -11,8 +11,8 @@ and closing the window exits cleanly.
 
 | Script | Where it runs | Input |
 | --- | --- | --- |
-| `windows.ps1` | `ci.yml` (every pull request, windows-latest), `nightly.yml`, `release.yml` smoke jobs | a directory containing `EnJiin-*-Setup.exe` |
-| `linux.sh` | `ci.yml` (every pull request, ubuntu-latest), `nightly.yml`, `release.yml` smoke jobs | a directory containing `EnJiin-*.AppImage` |
+| `windows.ps1` | `ci.yml` (every pull request, windows-latest), `nightly.yml`, `release.yml` smoke jobs, the `e2e.yml` update proof | a directory containing `EnJiin-*-Setup.exe` |
+| `linux.sh` | `ci.yml` (every pull request, ubuntu-latest), `nightly.yml`, `release.yml` smoke jobs, the `e2e.yml` update proof | a directory containing `EnJiin-*.AppImage` |
 | `macos.sh` | `ci.yml` weekly schedule and on demand (experimental) | a directory containing `EnJiin-*-Setup.pkg` |
 
 ## What each script asserts
@@ -55,4 +55,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/smoke/windows.ps1 -Package
 Both scripts write their evidence (screenshot, state root) to
 `smoke-output/`. The nightly and release workflows keep them running
 against the exact packages the channel would publish - the publish
-step waits for them.
+step waits for them. The e2e update proof runs them against the exact
+installer its scenarios packed and updated to, after the headless
+scenarios finish, so the channel that drove only the CLI can no longer
+hide a GUI that cannot start.

@@ -5,7 +5,11 @@ name: e2e
 # with the headless CLI, asserting on file hashes, timestamps and the
 # feed's request log. Windows x64 is the primary, fully verified target
 # (R2); the Linux and macOS jobs are labelled experimental until they
-# have run green repeatedly.
+# have run green repeatedly. After the scenarios, the Windows and
+# Linux jobs also run the packaged-GUI smoke (ADR 0018) against the
+# exact installer the scenarios packed: this workflow used to drive
+# only the headless CLI, which is how a GUI that could not start
+# stayed green.
 #
 # Scenarios (asserted by scripts/e2e/*.sh|ps1, documented in
 # scripts/e2e/README.md):
@@ -75,6 +79,31 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/windows.ps1
 
+      - name: Run the packaged-GUI smoke (the update loop's own package must start)
+        # The scenarios above drive only the headless CLI; scenario 7
+        # then uninstalls the app. The exact Setup.exe they packed and
+        # updated to is silently reinstalled and the installed GUI is
+        # proven the same way as every pull request: product-titled
+        # window within 30 s, first-run wizard on the clean profile,
+        # alive after 15 s, no crash report, clean exit (ADR 0018).
+        # The scenario script leaves the feed directory (with the
+        # packed installer) under RUNNER_TEMP and removes the machine
+        # policy it wrote, so the smoke runs against the default
+        # policy exactly like a user machine.
+        shell: pwsh
+        run: >-
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/smoke/windows.ps1
+          -PackageDir (Join-Path $env:RUNNER_TEMP 'enjiin-e2e\feed')
+
+      - name: Upload the smoke evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-smoke-windows
+          path: smoke-output/*
+          if-no-files-found: warn
+          retention-days: 3
+
   linux:
     name: update proof (ubuntu-latest, experimental)
     if: ${{ inputs.linux }}
@@ -95,6 +124,32 @@ jobs:
       - name: Run the update scenarios
         shell: bash
         run: bash scripts/e2e/linux.sh
+        env:
+          # A stable work directory: the packaged-GUI smoke below runs
+          # against the exact AppImage the scenarios packed.
+          E2E_WORK_DIR: ${{ runner.temp }}/enjiin-e2e
+
+      - name: Install the virtual display and window tools for the smoke
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xdotool wmctrl imagemagick openbox
+
+      - name: Run the packaged-GUI smoke (the update loop's own package must start)
+        # Same proof as the Windows job above, on the AppImage the
+        # scenarios packed: the bundled .DirIcon, a product-titled
+        # window within 30 s, the first-run wizard on the clean
+        # profile, no crash report, clean exit (ADR 0018).
+        shell: bash
+        run: bash scripts/smoke/linux.sh "$RUNNER_TEMP/enjiin-e2e/feed"
+
+      - name: Upload the smoke evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-smoke-linux
+          path: smoke-output/*
+          if-no-files-found: warn
+          retention-days: 3
 
   macos:
     name: update proof (macos-latest, experimental)
