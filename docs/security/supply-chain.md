@@ -47,6 +47,25 @@ archives the catalog points at. Each has a distinct trust chain.
    not retried. Extraction is traversal-safe (dot-dot, absolute paths,
    drive letters and link/device entries rejected). Installs are
    staged and atomically renamed under a cross-process lock.
+   - *Baseline embedded (ADR 0020):* every build embeds a signed
+     baseline catalog, verified against the embedded public key; the
+     online feed can only refresh it (newer sequence, validly signed,
+     unexpired), never disable it. A build without a usable catalog
+     cannot ship: the nightly and release pipelines require the
+     signing key, and the packaged smokes assert the installed app
+     reports a signed catalog.
+   - *Mirrors:* after hash-verifying each pinned vendor archive, the
+     `catalog-publish` workflow mirrors it at a deterministic name on
+     this repository's own `component-catalog` release, and the
+     catalog lists that URL beside the vendor's. The acquirer tries
+     the vendor first and each mirror after it, so a vendor URL that
+     disappears never breaks a download. Redistribution is permitted
+     by the artifacts' licences (recorded per source in
+     `tools/GameStudio.CatalogBuilder/catalog-sources.json`; the
+     PostgreSQL Licence is BSD-style and requires retaining the
+     copyright notice, which the mirrored archive itself carries).
+     The `catalog-health` workflow verifies weekly that every
+     catalogued URL answers with the catalogued size.
 
 ## Build integrity
 

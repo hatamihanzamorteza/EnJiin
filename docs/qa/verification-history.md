@@ -85,3 +85,48 @@ on all three operating systems, packs per-RID, runs the packaged-GUI
 smoke on Windows and Linux, publishes a verified draft and un-drafts
 it only after every asset re-downloads and matches `checksums.txt`.
 The newest nightly is what the nightly channel installs.
+
+## The Components step fix (branch fix/components-step-always-works)
+
+The nightly a user installed on Windows 11 showed "the component
+catalog could not be loaded or verified" and "no detection rule exists
+for this operating system" at wizard step 3. Two root causes, both
+mechanical: the only catalog source was `releases/latest` (which
+GitHub serves 404 for a repository with only pre-releases, so no
+installed build could ever load one), and the resolver reported "no
+detection rule exists" whenever its probe log was empty, although the
+embedded manifest contains a Windows rule.
+
+The fix (ADR 0020) is on this branch, verified by the runs recorded
+below:
+
+- A signed baseline catalog is embedded in every build (one shared
+  pipeline script, `scripts/release/build-catalog.sh`; the nightly and
+  release channels require `CATALOG_SIGNING_KEY`), the online feed
+  becomes a refresh, and the live catalog moved to the stable rolling
+  `component-catalog` release with hash-verified mirrors of every
+  pinned vendor archive. The `catalog-health` workflow checks weekly
+  that every catalogued URL answers with the catalogued size.
+- The structured machine scan (registry views, `PGBIN`/`PGHOME`/
+  `PGROOT`, Program Files and per-user folders, package-manager
+  locations, other drives, the `PATH`, remembered folders) is shown as
+  the wizard's "Where I looked" list with every installation found and
+  its fit, and `EnJiin components scan [id]` prints the same report.
+- The Components step always offers, in order: use what was found,
+  point at a folder (validated live), download into a folder the user
+  chooses (size, free space, consent), import an offline bundle, and
+  the advanced address-with-SHA-256 form. Downloads into a user-chosen
+  folder land there and become the component's recorded location.
+- Contract tests on all three operating systems run against the real
+  embedded manifest and baseline (every supported OS has a detection
+  rule; the signature verifies; the default configuration offers a
+  download with the feed unreachable), a Windows-only test proves the
+  real discovery of the runner image's own PostgreSQL, and the
+  real-postgres workflow downloads the real vendor archive through the
+  app's own downloader into a chosen folder before provisioning a real
+  cluster on those binaries.
+- The packaged-GUI smokes drive the wizard to the Components step and
+  assert the scan list, the download offer with its size and the
+  absence of both old error sentences, with screenshots; the smoke's
+  CLI check proves the installed package reports a signed embedded
+  catalog.
