@@ -8,6 +8,15 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The placeholder logo every window shows (docs/branding.md),
+         embedded so the icon resolves from any install location;
+         ProductIcon loads it. The same art ships with the desktop host
+         for the AppImage/desktop entry and reaches the Windows
+         executable through ApplicationIcon. -->
+    <AvaloniaResource Include="assets\enjiin-icon-256.png" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="CommunityToolkit.Mvvm" />

@@ -82,6 +82,14 @@ storage roots) and the CLI. Every run:
    exactly the newer stub, visibly with progress lines, keeping the
    previous version.
 
+After the headless scenarios, the Windows and Linux jobs of
+`.github/workflows/e2e.yml` run the packaged-GUI smoke test
+(`scripts/smoke/`, ADR 0018) against the exact installer the scenarios
+packed and updated to: the update loop's own package is silently
+reinstalled and its GUI must start - window, first-run wizard, no
+crash report, clean exit. The macOS job stays headless until its smoke
+run stops being experimental.
+
 ## Running
 
 ```bash

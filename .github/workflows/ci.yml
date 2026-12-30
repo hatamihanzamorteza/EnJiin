@@ -3,7 +3,20 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    # main: the nightly channel packs from this tip. test/**: throwaway
+    # branches that must fail - the test-the-test runs (ADR 0018) push
+    # the reintroduced startup bug there and expect ci to go red.
+    branches: [main, 'test/**']
+  # The scheduled run proves the macOS packaged-GUI smoke (experimental)
+  # on a real runner; PRs cover ubuntu and windows.
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      macos-smoke:
+        description: 'Run the macOS packaged-GUI smoke (experimental)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -105,3 +118,157 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c
           tar -xzf gitleaks.tar.gz gitleaks
           ./gitleaks git . --redact --no-banner
+
+  # The packaged-GUI proof (ADR 0018): on every pull request the app is
+  # packed exactly like a shipping channel and the real installer is
+  # launched on a real desktop session. This is the check that would
+  # have caught the shipped startup crash - the test suite was green
+  # because nothing ever started the product. The jobs deliberately do
+  # NOT depend on build-test: the crash must fail both jobs
+  # independently (the unit-level headless proof AND the packaged-app
+  # proof), which is what the test-the-test run verifies.
+  gui-smoke-ubuntu:
+    name: packaged GUI smoke (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore tools (vpk 1.2.161)
+        run: dotnet tool restore
+
+      - name: Install the virtual display, window and squashfs tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xdotool wmctrl imagemagick openbox
+
+      - name: Publish linux-x64 (self-contained, as the channel packs it)
+        run: >
+          dotnet publish src/GameStudio.Desktop/GameStudio.Desktop.csproj
+          -c Release -r linux-x64 --self-contained true
+          -p:MinVerVersionOverride=0.0.$GITHUB_RUN_NUMBER-smoke
+          -o publish/linux-x64
+
+      - name: Pack linux-smoke (the same pack script the channel uses)
+        run: |
+          chmod +x scripts/release/pack-linux.sh
+          scripts/release/pack-linux.sh "0.0.$GITHUB_RUN_NUMBER-smoke" "linux-smoke" publish/linux-x64 releases "" ""
+
+      - name: Run the packaged-GUI smoke test
+        run: bash scripts/smoke/linux.sh releases
+
+      - name: Upload the smoke evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-linux
+          path: smoke-output/*
+          if-no-files-found: warn
+          retention-days: 3
+
+  gui-smoke-windows:
+    name: packaged GUI smoke (windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore tools (vpk 1.2.161)
+        run: dotnet tool restore
+
+      - name: Publish win-x64 (framework-dependent, as the channel packs it)
+        run: >
+          dotnet publish src/GameStudio.Desktop/GameStudio.Desktop.csproj
+          -c Release -r win-x64 --self-contained false
+          -p:MinVerVersionOverride="0.0.$env:GITHUB_RUN_NUMBER-smoke"
+          -o publish/win-x64
+
+      - name: Pack win-smoke (the same pack script and prerequisites the channel uses)
+        shell: pwsh
+        run: >
+          powershell -File scripts/release/pack-windows.ps1
+          -Version "0.0.$env:GITHUB_RUN_NUMBER-smoke"
+          -Channel "win-smoke"
+          -PackDir publish/win-x64
+          -OutputDir releases
+          -Prerequisites
+
+      - name: Run the packaged-GUI smoke test
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/smoke/windows.ps1 -PackageDir releases
+
+      - name: Upload the smoke evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-windows
+          path: smoke-output/*
+          if-no-files-found: warn
+          retention-days: 3
+
+  # Experimental (ADR 0018): the macOS proof runs on the weekly schedule
+  # and on demand, not on every pull request, until it has run green
+  # repeatedly. It packs, installs and starts the real .pkg.
+  gui-smoke-macos:
+    name: packaged GUI smoke (macos, experimental)
+    if: >-
+      github.event_name == 'schedule'
+      || (github.event_name == 'workflow_dispatch' && inputs.macos-smoke)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore tools (vpk 1.2.161)
+        run: dotnet tool restore
+
+      - name: Publish osx-arm64 (self-contained, as the channel packs it)
+        run: >
+          dotnet publish src/GameStudio.Desktop/GameStudio.Desktop.csproj
+          -c Release -r osx-arm64 --self-contained true
+          -p:MinVerVersionOverride=0.0.$GITHUB_RUN_NUMBER-smoke
+          -o publish/osx-arm64
+
+      - name: Pack osx-arm64-smoke (the same pack script the channel uses)
+        run: |
+          chmod +x scripts/release/pack-macos.sh
+          scripts/release/pack-macos.sh "0.0.$GITHUB_RUN_NUMBER-smoke" "osx-arm64-smoke" "publish/osx-arm64" "releases" "" ""
+
+      - name: Run the packaged-GUI smoke test
+        run: bash scripts/smoke/macos.sh releases
+
+      - name: Upload the smoke evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-macos
+          path: smoke-output/*
+          if-no-files-found: warn
+          retention-days: 3

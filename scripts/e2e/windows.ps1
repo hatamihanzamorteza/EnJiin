@@ -303,7 +303,7 @@ function Publish-App([string]$Version, [string]$RequiredComponentMinor) {
             -Version $Version -Channel 'win' `
             -PackDir (Join-Path $WorkDir "publish/$Version") `
             -OutputDir (Join-Path $WorkDir 'feed') `
-            -Framework 'net10.0-x64-runtime,vcredist143-x64' `
+            -Prerequisites `
             -ReleaseNotes $notes | Write-Host
         if ($LASTEXITCODE -ne 0) { Fail "pack $Version failed" }
     } finally {

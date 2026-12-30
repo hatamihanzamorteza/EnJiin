@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using GameStudio.UI;
 using GameStudio.UI.Services;
 
 namespace GameStudio.Desktop.Startup;
@@ -28,7 +29,9 @@ public sealed partial class StartupFailureWindow : Window
     {
     }
 
-    /// <summary>Initializes the failure window from a startup result.</summary>
+    /// <summary>
+    /// Initializes the failure window from a startup result.
+    /// </summary>
     /// <param name="failedStep">The name of the step that failed.</param>
     /// <param name="message">The user-facing failure message.</param>
     /// <param name="diagnostics">The redacted diagnostics text.</param>
@@ -39,7 +42,11 @@ public sealed partial class StartupFailureWindow : Window
         string diagnostics,
         string? logDirectory)
     {
+        // The generated InitializeComponent assigns the named control
+        // fields (StepText, MessageText, DiagnosticsText); see ADR 0018
+        // for why this must never be written by hand.
         InitializeComponent();
+        Icon = ProductIcon.TryGetDefault();
         StepText.Text = $"Stopped at: {failedStep}";
         MessageText.Text = message;
         DiagnosticsText.Text = diagnostics;
@@ -48,11 +55,6 @@ public sealed partial class StartupFailureWindow : Window
 
     /// <summary>Gets the diagnostics copied to the clipboard, if any.</summary>
     public string? CopiedDiagnostics { get; private set; }
-
-    private void InitializeComponent()
-    {
-        Avalonia.Markup.Xaml.AvaloniaXamlLoader.Load(this);
-    }
 
     private void OnOpenLogs(object? sender, RoutedEventArgs e)
     {

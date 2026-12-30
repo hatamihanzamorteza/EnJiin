@@ -294,6 +294,9 @@ wait_app_version() {
 cleanup() {
     if [ -n "$FEED_PROCESS" ]; then kill "$FEED_PROCESS" 2>/dev/null || true; fi
     sudo rm -f "$POLICY_FILE" 2>/dev/null || true
+    # The unattended first run pins its roots in the shared bootstrap
+    # pointer; remove it so the machine is left as it was found.
+    rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/EnJiinData/bootstrap.json" 2>/dev/null || true
     git -C "$REPO_ROOT" checkout -- src/GameStudio.Desktop/components.manifest.json 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -319,12 +322,6 @@ dump_diagnostics() {
     echo '[e2e] --- end diagnostics ----------------------------------------'
 }
 trap 'dump_diagnostics' ERR
-cleanup() {
-    # The unattended first run pins its roots in the shared bootstrap
-    # pointer; remove it so the machine is left as it was found.
-    rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/EnJiinData/bootstrap.json" 2>/dev/null || true
-}
-trap cleanup EXIT
 
 say 'installing squashfs-tools (the AppImage pack requirement)'
 if ! command -v mksquashfs >/dev/null; then

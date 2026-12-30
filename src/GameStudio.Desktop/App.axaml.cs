@@ -45,6 +45,34 @@ public class App : Avalonia.Application
     /// <inheritdoc />
     public override async void OnFrameworkInitializationCompleted()
     {
+        // The override must stay async void (its signature is fixed by
+        // Avalonia), so the whole flow runs inside one try/catch whose
+        // catch never rethrows: an async void that throws takes the
+        // process down with no window, no log and no exit code - the
+        // startup crash this structure exists to make impossible
+        // (ADR 0018). The catch routes to the crash reporter, which
+        // writes the redacted report and shows the failure window, or
+        // a native message box when even that window cannot be built.
+        try
+        {
+            await StartUpAsync().ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            await ShowFatalStartupFailureAsync(exception).ConfigureAwait(true);
+        }
+
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// The full interactive startup: splash, the resolving pipeline
+    /// segment, the first-run wizard (a clean profile never silently
+    /// applies defaults), the data pipeline segment, then the shell.
+    /// </summary>
+    /// <returns>A task that completes when the startup path finished.</returns>
+    private async Task StartUpAsync()
+    {
         var splash = new StartupSplashWindow();
         splash.Show();
 
@@ -72,7 +100,6 @@ public class App : Avalonia.Application
         {
             splash.Close();
             await ShowStartupFailureAsync(context, first, options).ConfigureAwait(true);
-            base.OnFrameworkInitializationCompleted();
             return;
         }
 
@@ -90,12 +117,10 @@ public class App : Avalonia.Application
             {
                 // The user exited before setup completed; no settings were
                 // persisted, so the next launch opens the wizard again.
-                base.OnFrameworkInitializationCompleted();
                 return;
             }
 
             LaunchMainWindow(context);
-            base.OnFrameworkInitializationCompleted();
             return;
         }
 
@@ -115,12 +140,70 @@ public class App : Avalonia.Application
         if (!result.Succeeded)
         {
             await ShowStartupFailureAsync(context, result, options).ConfigureAwait(true);
-            base.OnFrameworkInitializationCompleted();
             return;
         }
 
         LaunchMainWindow(context);
-        base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// The last-ditch path for exceptions the startup flow itself could
+    /// not handle: the crash report is written first (it survives on
+    /// disk even when no window can be shown), then the failure window
+    /// shows its text; when even the failure window cannot be built,
+    /// the crash reporter's native message box has already told the
+    /// user. The process then ends with the distinct crash exit code so
+    /// a parent process or a test can tell the difference.
+    /// </summary>
+    /// <param name="exception">The exception that escaped the startup flow.</param>
+    /// <returns>A task that completes when the failure path finished.</returns>
+    private async Task ShowFatalStartupFailureAsync(Exception exception)
+    {
+        var reporter = Program.CrashReporter
+            ?? GameStudio.Platform.Crash.CrashReporter.CreateDefault(
+                ProductInfo.ProductName,
+                ProductInfo.InformationalVersion);
+        var report = reporter.Report(exception, "App startup");
+
+        try
+        {
+            var window = new StartupFailureWindow(
+                "Startup",
+                "EnJiin stopped: " + (report?.Message ?? exception.Message),
+                report?.Render() ?? exception.ToString(),
+                logDirectory: null);
+
+            if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            {
+                desktop.MainWindow = window;
+                desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+            }
+
+            var completion = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            window.Closed += (_, _) => completion.TrySetResult();
+
+            window.Show();
+            await completion.Task.ConfigureAwait(true);
+        }
+        catch (Exception)
+        {
+            // The failure window itself failed to build; the crash
+            // reporter's native message box is the visible signal, the
+            // report is on disk, and the distinct exit code says what
+            // happened.
+        }
+        finally
+        {
+            if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            {
+                desktop.Shutdown(GameStudio.Platform.Crash.CrashReporter.CrashExitCode);
+            }
+            else
+            {
+                Environment.Exit(GameStudio.Platform.Crash.CrashReporter.CrashExitCode);
+            }
+        }
     }
 
     private async Task<StartupResult> RunStartupAsync(
@@ -159,7 +242,6 @@ public class App : Avalonia.Application
             DataContext = services.GetRequiredService<MainWindowViewModel>(),
         };
 
-        ApplyWindowIcon(mainWindow);
         services.GetRequiredService<IDialogService>().SetOwnerResolver(() => mainWindow);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -179,28 +261,6 @@ public class App : Avalonia.Application
 
         StartUpdateWatcher(context, mainWindow);
         StartHealthMarker();
-    }
-
-    /// <summary>
-    /// Sets the window icon from the placeholder art shipped next to the
-    /// executable, when it exists; a missing icon never fails startup.
-    /// </summary>
-    private static void ApplyWindowIcon(MainWindow mainWindow)
-    {
-        try
-        {
-            var iconPath = Path.Combine(AppContext.BaseDirectory, "assets", "enjiin-icon-256.png");
-            if (File.Exists(iconPath))
-            {
-                using var stream = File.OpenRead(iconPath);
-                mainWindow.Icon = new Avalonia.Controls.WindowIcon(
-                    new Avalonia.Media.Imaging.Bitmap(stream));
-            }
-        }
-        catch (Exception)
-        {
-            // The icon is cosmetic; never let it break startup.
-        }
     }
 
     /// <summary>

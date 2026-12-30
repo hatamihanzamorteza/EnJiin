@@ -133,7 +133,7 @@ dotnet tool restore                                            # vpk 1.2.161, Cy
 dotnet publish src/GameStudio.Desktop -c Release -r linux-x64 --self-contained true -o publish/linux-x64
 scripts/release/pack-linux.sh 0.2.1 linux publish/linux-x64 releases
 # Windows (on a Windows machine):
-powershell -File scripts/release/pack-windows.ps1 -Version 0.2.1 -Channel win -PackDir publish/win-x64 -OutputDir releases -Framework net10.0-x64-runtime -Msi
+powershell -File scripts/release/pack-windows.ps1 -Version 0.2.1 -Channel win -PackDir publish/win-x64 -OutputDir releases -Prerequisites -Msi
 ```
 
 Building the catalog locally:
