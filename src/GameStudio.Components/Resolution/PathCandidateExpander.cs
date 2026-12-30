@@ -80,15 +80,68 @@ public sealed partial class PathCandidateExpander : IPathCandidateExpander
                     .ToList();
         }
 
-        var expanded = ExpandEnvironmentVariables(candidate);
-        if (expanded.Length == 0)
+        // "drives:<sub-path>" fans the rest of the path out over every
+        // fixed drive's root, so "drives:PostgreSQL\*\bin" probes
+        // C:\PostgreSQL\*\bin, D:\PostgreSQL\*\bin, ... A machine with
+        // PostgreSQL on a second drive is found without hard-coding
+        // drive letters.
+        if (candidate.StartsWith("drives:", StringComparison.OrdinalIgnoreCase))
+        {
+            var rest = candidate["drives:".Length..].Trim();
+            if (rest.Length == 0)
+            {
+                return [];
+            }
+
+            var expanded = new List<string>();
+            foreach (var root in FixedDriveRoots())
+            {
+                expanded.AddRange(GlobDirectories(Path.Combine(root, rest)));
+            }
+
+            return expanded;
+        }
+
+        var expandedValue = ExpandEnvironmentVariables(candidate);
+        if (expandedValue.Length == 0)
         {
             // The variable is not set on this machine; the candidate is
             // silently dropped, which is normal for discovery.
             return [];
         }
 
-        return GlobDirectories(expanded);
+        return GlobDirectories(expandedValue);
+    }
+
+    /// <summary>
+    /// The root directories of this machine's fixed drives (CD-ROMs,
+    /// network drives and removable drives are skipped - they are slow
+    /// and absent most of the time).
+    /// </summary>
+    /// <returns>The drive roots, for example <c>C:\</c>.</returns>
+    private static IReadOnlyList<string> FixedDriveRoots()
+    {
+        var roots = new List<string>();
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (drive.DriveType == DriveType.Fixed)
+                {
+                    roots.Add(drive.RootDirectory.FullName);
+                }
+            }
+            catch (IOException)
+            {
+                // A drive that cannot be queried is skipped.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Same.
+            }
+        }
+
+        return roots;
     }
 
     /// <summary>

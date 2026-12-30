@@ -62,11 +62,13 @@ public sealed record CatalogArtefact(
 /// <param name="PathCandidates">Absolute paths or well-known sub-paths to look in, tried before the PATH.</param>
 /// <param name="VersionArguments">Arguments that make the executable print its version.</param>
 /// <param name="VersionPattern">A regular expression whose first capture group is the semantic version.</param>
+/// <param name="EnvironmentVariables">Environment variables whose value is a component location (for example <c>PGBIN</c>, <c>PGHOME</c>, <c>PGROOT</c>); set or unset, each is probed and reported.</param>
 public sealed record DetectRule(
     string ExecutableName,
     IReadOnlyList<string> PathCandidates,
     IReadOnlyList<string> VersionArguments,
-    string VersionPattern)
+    string VersionPattern,
+    IReadOnlyList<string>? EnvironmentVariables = null)
 {
     internal Regex? CompileVersionRegex()
     {

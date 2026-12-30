@@ -26,6 +26,7 @@ namespace GameStudio.Platform.Policy;
 /// <param name="ComponentPaths">Maps a component id to a directory to use instead of discovery, outranking the user's settings.</param>
 /// <param name="CatalogPublicKey">Overrides the embedded catalog verification public key (64 hex characters), so IT can pin a different trust root; never settable by a user-level environment variable in release builds.</param>
 /// <param name="ComponentDownloadPolicy">Forces the component download behaviour: "allow" (never ask), "ask" (always ask) or "deny" (never download); unset means the user's standing consents decide.</param>
+/// <param name="AllowUnsignedBaseline">When true, an unsigned embedded baseline catalog (a development build) is accepted; a release build never trusts one without this policy.</param>
 public sealed record MachinePolicy(
     int? SchemaVersion,
     string? UpdateMode,
@@ -41,7 +42,8 @@ public sealed record MachinePolicy(
     string? ComponentCatalogUrl = null,
     IReadOnlyDictionary<string, string>? ComponentPaths = null,
     string? CatalogPublicKey = null,
-    string? ComponentDownloadPolicy = null)
+    string? ComponentDownloadPolicy = null,
+    bool? AllowUnsignedBaseline = null)
 {
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {

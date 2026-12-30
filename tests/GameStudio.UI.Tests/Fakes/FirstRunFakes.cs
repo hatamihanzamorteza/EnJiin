@@ -241,4 +241,48 @@ internal sealed class FakeComponentService : IComponentService
     {
         return 0;
     }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ComponentScanReport>> ScanAsync(
+        DatabaseMode databaseMode,
+        CancellationToken cancellationToken,
+        string? id = null)
+    {
+        return Task.FromResult<IReadOnlyList<ComponentScanReport>>(
+            Plans
+                .Where(plan => id is null || plan.Id == id)
+                .Select(plan => plan.Scan ?? ComponentScanReport.Empty(plan.Id))
+                .ToList());
+    }
+
+    /// <inheritdoc />
+    public Task<ComponentPathProbe> ProbePathAsync(string id, string path, CancellationToken cancellationToken)
+    {
+        return Task.FromResult(new ComponentPathProbe(false, null, $"No component found at '{path}'.", ComponentScanReport.Empty(id)));
+    }
+
+    /// <summary>Gets the (id, version, url, sha256) tuples imported from addresses so far.</summary>
+    public List<(string Id, string Version, string Url, string Sha256)> UrlImports { get; } = [];
+
+    /// <summary>Gets or sets the status returned by <see cref="ImportFromUrlAsync"/>.</summary>
+    public ComponentStatus UrlImportResult { get; set; } = new(
+        "postgresql",
+        null,
+        null,
+        null,
+        IsUsable: false,
+        "Not imported yet.");
+
+    /// <inheritdoc />
+    public Task<ComponentStatus> ImportFromUrlAsync(
+        string id,
+        string version,
+        string url,
+        string sha256,
+        string entryPoint,
+        CancellationToken cancellationToken)
+    {
+        UrlImports.Add((id, version, url, sha256));
+        return Task.FromResult(UrlImportResult);
+    }
 }

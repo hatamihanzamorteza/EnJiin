@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using GameStudio.Components.Catalog;
 using GameStudio.Components.Manifest;
 using GameStudio.Components.Model;
+using GameStudio.Components.Scanning;
 using GameStudio.Components.Store;
 using GameStudio.Platform.Policy;
 using GameStudio.Platform.Processes;
@@ -62,31 +63,41 @@ public sealed record ResolvedComponent(
 /// </summary>
 /// <param name="Component">The resolved component, or null.</param>
 /// <param name="Report">The search report when nothing resolved, or null.</param>
-public sealed record ComponentResolution(ResolvedComponent? Component, string? Report);
+/// <param name="Scan">The structured scan the report was built from, so hosts can show "Where I looked".</param>
+public sealed record ComponentResolution(
+    ResolvedComponent? Component,
+    string? Report,
+    ScanReport? Scan = null);
 
 /// <summary>
-/// Probes the machine for components that are already installed. The
-/// probe doubles as the architecture check: a binary that does not match
-/// the machine's architecture does not execute, so its version probe
-/// fails, and the detection fails with it.
+/// Probes the machine for components that are already installed, and
+/// reports everything it looked at. The production implementation
+/// (<see cref="SystemComponentDetector"/> and
+/// <see cref="ComponentScanner"/>) scans registry views, environment
+/// variables, well-known folders, package-manager locations, drive
+/// roots and the PATH; hosts and tests may substitute their own.
 /// </summary>
 public interface ISystemComponentDetector
 {
     /// <summary>
-    /// Detects an installed component.
+    /// Scans the machine for installed components and returns the full
+    /// report: every location probed, and every installation found with
+    /// its fit.
     /// </summary>
-    /// <param name="id">The component identifier, for error messages.</param>
+    /// <param name="id">The component identifier, for the report.</param>
     /// <param name="rule">The detection rule from the requirements manifest.</param>
     /// <param name="range">The versions the application accepts.</param>
     /// <param name="customDirectory">A user-chosen directory probed before the system locations.</param>
-    /// <param name="probeLog">When not null, every probed path and its outcome is appended, for not-found messages.</param>
-    /// <returns>The best detected installation and its version, or null.</returns>
-    DetectedComponent? Detect(
+    /// <param name="requiredMajor">When set, the major of the local data directory: installations of another major are reported as <see cref="InstallationFit.DifferentMajorThanData"/> (ADR 0014).</param>
+    /// <param name="rememberedDirectories">Directories the user chose in earlier sessions, probed after the user-chosen directory.</param>
+    /// <returns>The scan report, never null (an unscannable machine yields an empty report).</returns>
+    ScanReport Scan(
         ComponentId id,
         DetectRule rule,
         VersionRange range,
         string? customDirectory,
-        List<string>? probeLog = null);
+        int? requiredMajor = null,
+        IReadOnlyList<string>? rememberedDirectories = null);
 }
 
 /// <summary>
@@ -103,20 +114,21 @@ public sealed record DetectedComponent(
     string Note);
 
 /// <summary>
-/// The production detector. Candidate directories come from the
-/// user-chosen directory, the rule's path candidates (environment
-/// variables, version-folder wildcards and <c>registry:</c> lookups
-/// through the expander) and the system PATH, in that order. Every
-/// candidate is probed, and the highest version inside the required range
-/// wins, so a machine with PostgreSQL 16 and 17 installed reuses 17. The
-/// user-chosen directory accepts both an install root (the executable in
-/// its <c>bin</c> subdirectory) and the bin directory itself, matching
-/// what the recovery window tells users to enter.
+/// The production detector: a thin selection over the
+/// <see cref="ComponentScanner"/> report. Candidate directories come
+/// from the user-chosen directory, the rule's path candidates
+/// (registry, environment variables, version-folder wildcards,
+/// package-manager locations, drive roots) and the system PATH, in that
+/// order, and every candidate is recorded - including the ones that
+/// matched nothing, which is what makes the not-found messages
+/// truthful. The user-chosen directory accepts both an install root
+/// (the executable in its <c>bin</c> subdirectory) and the bin
+/// directory itself, matching what the recovery window tells users to
+/// enter.
 /// </summary>
 public sealed class SystemComponentDetector : ISystemComponentDetector
 {
-    private readonly IProcessRunner _processRunner;
-    private readonly IPathCandidateExpander _expander;
+    private readonly ComponentScanner _scanner;
 
     /// <summary>
     /// Initializes the detector.
@@ -125,205 +137,85 @@ public sealed class SystemComponentDetector : ISystemComponentDetector
     /// <param name="expander">Expands path candidates; null uses environment variables and wildcards without registry lookups.</param>
     public SystemComponentDetector(IProcessRunner processRunner, IPathCandidateExpander? expander = null)
     {
-        _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
-        _expander = expander ?? new PathCandidateExpander();
+        _scanner = new ComponentScanner(processRunner, expander);
     }
 
+    /// <summary>
+    /// Initializes the detector over an existing scanner.
+    /// </summary>
+    /// <param name="scanner">The scanner that probes the machine.</param>
+    public SystemComponentDetector(ComponentScanner scanner)
+    {
+        _scanner = scanner ?? throw new ArgumentNullException(nameof(scanner));
+    }
+
+    /// <summary>
+    /// The underlying scanner, for callers that need the full report and
+    /// not just the winner.
+    /// </summary>
+    public ComponentScanner Scanner => _scanner;
+
     /// <inheritdoc />
-    public DetectedComponent? Detect(
+    public ScanReport Scan(
         ComponentId id,
         DetectRule rule,
         VersionRange range,
         string? customDirectory,
-        List<string>? probeLog = null)
+        int? requiredMajor = null,
+        IReadOnlyList<string>? rememberedDirectories = null)
     {
         ArgumentNullException.ThrowIfNull(rule);
 
-        var executableName = GetExecutableName(rule.ExecutableName);
-
-        // Phase 1: the user-chosen directory is an explicit instruction -
-        // the first in-range installation it contains wins, even when a
-        // newer one exists elsewhere on the machine.
-        if (!string.IsNullOrWhiteSpace(customDirectory))
-        {
-            foreach (var variant in VariantPaths(customDirectory, executableName))
-            {
-                if (!File.Exists(variant))
-                {
-                    probeLog?.Add($"{variant} - not found");
-                    continue;
-                }
-
-                var detected = ProbeOne(variant, rule, range, probeLog, "configured directory");
-                if (detected is not null)
-                {
-                    return detected;
-                }
-            }
-        }
-
-        // Phase 2: system discovery. Every candidate is probed and the
-        // highest version in range wins, not the first that happens to
-        // respond.
-        var hits = new List<DetectedComponent>();
-        foreach (var candidate in SystemProbeCandidates(executableName, rule.PathCandidates, probeLog))
-        {
-            var detected = ProbeOne(candidate, rule, range, probeLog, "discovery");
-            if (detected is not null)
-            {
-                hits.Add(detected);
-            }
-        }
-
-        if (hits.Count == 0)
-        {
-            return null;
-        }
-
-        var best = hits.OrderByDescending(hit => hit.Version).First();
-        var others = hits.Where(hit => !ReferenceEquals(hit, best)).Select(hit => hit.Version.ToString()).ToList();
-        var choice = hits.Count == 1
-            ? best.Note
-            : $"{best.Note}; the highest of the {hits.Count} matching installations (also found: {string.Join(", ", others)})";
-
-        return best with { Note = choice };
+        return _scanner.Scan(
+            id.Value, rule, range, requiredMajor, customDirectory, rememberedDirectories);
     }
 
-    private DetectedComponent? ProbeOne(
-        string candidate,
-        DetectRule rule,
-        VersionRange range,
-        List<string>? probeLog,
-        string provenance)
+    /// <summary>
+    /// Picks the winner from a scan report: in the user-chosen
+    /// directory the first usable installation wins (an explicit
+    /// instruction), in the system search the highest usable version
+    /// wins, so a machine with PostgreSQL 16 and 17 installed reuses 17.
+    /// </summary>
+    /// <param name="id">The component identifier.</param>
+    /// <param name="report">The scan report to select from.</param>
+    /// <param name="customDirectory">The user-chosen directory the scan was limited to, or null for a system search.</param>
+    /// <returns>The detected installation, or null when nothing usable was found.</returns>
+    public static DetectedComponent? Select(
+        ComponentId id,
+        ScanReport report,
+        string? customDirectory)
     {
-        var version = RunProbe(candidate, rule);
-        if (version is null)
+        var usable = report.Installations.Where(i => i.Fit == InstallationFit.Usable).ToList();
+        var chosen = customDirectory is null
+            ? usable.OrderByDescending(i => i.SemanticVersion).FirstOrDefault()
+            : usable.FirstOrDefault();
+        if (chosen is null || chosen.SemanticVersion is null)
         {
-            probeLog?.Add($"{candidate} - did not run or no version printed");
             return null;
         }
 
-        if (!range.IsSatisfiedBy(version))
+        var provenance = string.IsNullOrWhiteSpace(customDirectory) ? "discovery" : "configured directory";
+        var note = $"version {chosen.SemanticVersion} at {chosen.ExecutablePath} (via {provenance})";
+
+        // The system search also names the installations that did not
+        // win, so the provenance note answers "why this one?".
+        if (customDirectory is null && usable.Count > 1)
         {
-            probeLog?.Add($"{candidate} - version {version} outside the required range {range}");
-            return null;
+            var others = usable
+                .Where(i => !ReferenceEquals(i, chosen))
+                .Select(i => i.Version)
+                .ToList();
+            if (others.Count > 0)
+            {
+                note += $"; the highest of the {usable.Count} matching installations (also found: {string.Join(", ", others)})";
+            }
         }
 
-        probeLog?.Add($"{candidate} - version {version}");
         return new DetectedComponent(
-            version,
-            Path.GetDirectoryName(candidate)!,
-            candidate,
-            $"version {version} at {candidate} (via {provenance})");
-    }
-
-    private ComponentVersion? RunProbe(string candidate, DetectRule rule)
-    {
-        ProcessResult result;
-        try
-        {
-            result = _processRunner.RunAsync(candidate, rule.VersionArguments, TimeSpan.FromSeconds(15))
-                .GetAwaiter().GetResult();
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or PlatformNotSupportedException)
-        {
-            // The probe could not even be launched.
-            return null;
-        }
-
-        if (!result.Succeeded)
-        {
-            // A probe that fails to run (wrong architecture, missing
-            // runtime dependency) disqualifies this candidate.
-            return null;
-        }
-
-        return ExtractVersion(result.StandardOutput + Environment.NewLine + result.StandardError, rule);
-    }
-
-    private static ComponentVersion? ExtractVersion(string probeOutput, DetectRule rule)
-    {
-        var regex = rule.CompileVersionRegex();
-        if (regex is null)
-        {
-            return null;
-        }
-
-        var match = regex.Match(probeOutput);
-        if (!match.Success || match.Groups.Count < 2)
-        {
-            return null;
-        }
-
-        // Version probes print shortened versions ("17.5"), so parse
-        // loosely and zero-pad.
-        return ComponentVersion.TryParseLoose(match.Groups[1].Value, out var version) ? version : null;
-    }
-
-    /// <summary>
-    /// Builds the system probe list from the rule's path candidates and
-    /// the PATH. Each expanded candidate directory is accepted as install
-    /// root (executable in <c>bin</c>) and as bin directory (executable
-    /// directly inside), because packagers lay components out both ways;
-    /// misses are recorded so the not-found message can name them.
-    /// </summary>
-    private IEnumerable<string> SystemProbeCandidates(
-        string executableName,
-        IReadOnlyList<string> pathCandidates,
-        List<string>? probeLog)
-    {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var candidateTemplate in pathCandidates)
-        {
-            if (string.IsNullOrWhiteSpace(candidateTemplate))
-            {
-                continue;
-            }
-
-            foreach (var directory in _expander.Expand(candidateTemplate))
-            {
-                foreach (var variant in VariantPaths(directory, executableName))
-                {
-                    if (!File.Exists(variant))
-                    {
-                        probeLog?.Add($"{variant} - not found");
-                        continue;
-                    }
-
-                    if (seen.Add(Path.GetFullPath(variant)))
-                    {
-                        yield return variant;
-                    }
-                }
-            }
-        }
-
-        // Last resort: the system PATH, via the shell-independent lookup.
-        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var candidate = Path.Combine(directory.Trim(), executableName);
-            if (File.Exists(candidate) && seen.Add(Path.GetFullPath(candidate)))
-            {
-                yield return candidate;
-            }
-        }
-    }
-
-    /// <summary>
-    /// The executable directly inside the directory and inside its
-    /// <c>bin</c> subdirectory, in that order.
-    /// </summary>
-    private static IEnumerable<string> VariantPaths(string directory, string executableName)
-    {
-        yield return Path.Combine(directory, executableName);
-        yield return Path.Combine(directory, "bin", executableName);
-    }
-
-    private static string GetExecutableName(string executableName)
-    {
-        return OperatingSystem.IsWindows() ? executableName + ".exe" : executableName;
+            chosen.SemanticVersion,
+            Path.GetDirectoryName(chosen.ExecutablePath)!,
+            chosen.ExecutablePath,
+            note);
     }
 }
 
@@ -332,10 +224,14 @@ public sealed class SystemComponentDetector : ISystemComponentDetector
 /// precedence order: machine-policy pin, then the user-chosen path, then
 /// the managed store, then system discovery. Only when all four miss
 /// does the caller need to acquire. The resolver is pure logic over its
-/// inputs; every precedence combination is unit-testable. Detection rules
-/// come from the requirement itself (the embedded manifest), so
+/// inputs; every precedence combination is unit-testable. Detection
+/// rules come from the requirement itself (the embedded manifest), so
 /// resolution works offline, before any catalog exists; the catalog is
-/// consulted only when something must be downloaded.
+/// consulted only when something must be downloaded. Every miss is
+/// reported with the structured scan that backs it, and the report
+/// text is built from what was actually probed - an empty search can
+/// only say the rule is missing when the manifest truly declares no
+/// rule for this operating system.
 /// </summary>
 public sealed class ComponentResolver
 {
@@ -346,7 +242,7 @@ public sealed class ComponentResolver
     /// Initializes the resolver.
     /// </summary>
     /// <param name="store">The managed component store.</param>
-    /// <param name="detector">The system component detector.</param>
+    /// <param name="detector">The machine scan that probes for installed components.</param>
     public ComponentResolver(ManagedComponentStore store, ISystemComponentDetector detector)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -440,23 +336,25 @@ public sealed class ComponentResolver
             && userPaths.TryGetValue(requirement.Id.Value, out var userPath)
             && !string.IsNullOrWhiteSpace(userPath))
         {
-            var probeLog = new List<string>();
-            var external = ResolveExternal(requirement, userPath, probeLog, effectiveRange);
-            if (external is not null)
+            var userRule = GetDetectRule(requirement);
+            if (userRule is null)
             {
-                return new ComponentResolution(external, null);
+                return new ComponentResolution(
+                    null,
+                    SystemSearchFoundNothing(requirement, new ScanReport(requirement.Id.Value, [], []), requiredMajor));
             }
 
-            var looked = string.Join("; ", probeLog);
+            var scan = _detector.Scan(requirement.Id, userRule, effectiveRange, userPath, requiredMajor);
+            if (SystemComponentDetector.Select(requirement.Id, scan, userPath) is { } external)
+            {
+                return new ComponentResolution(
+                    FromDetected(requirement, external, "Configured path"), null, scan);
+            }
+
             return new ComponentResolution(
                 null,
-                $"the configured directory '{userPath}' contains no usable {requirement.Id}: " +
-                (looked.Length == 0
-                    ? "the directory does not exist."
-                    : $"probed {looked}.")
-                + (requiredMajor is { } userMajor
-                    ? $" Only major {userMajor} is acceptable, because the local data directory belongs to that major."
-                    : string.Empty));
+                UserPathFoundNothing(requirement, userPath, scan, requiredMajor),
+                scan);
         }
 
         // 3. Managed store: the newest installed version in range.
@@ -470,22 +368,16 @@ public sealed class ComponentResolver
         }
 
         // 4. System discovery.
-        var report = new List<string>();
-        var discovered = ResolveExternal(requirement, null, report, effectiveRange);
-        if (discovered is not null)
+        var discoveryRule = GetDetectRule(requirement);
+        var report = discoveryRule is null
+            ? new ScanReport(requirement.Id.Value, [], [])
+            : _detector.Scan(requirement.Id, discoveryRule, effectiveRange, null, requiredMajor);
+        if (discoveryRule is not null && SystemComponentDetector.Select(requirement.Id, report, null) is { } discovered)
         {
-            return new ComponentResolution(discovered, null);
+            return new ComponentResolution(FromDetected(requirement, discovered, "Discovered on the system"), null, report);
         }
 
-        var searched = string.Join("; ", report);
-        var suffix = requiredMajor is { } discoveredMajor
-            ? $" Only major {discoveredMajor} is acceptable, because the local data directory belongs to that major."
-            : string.Empty;
-        return new ComponentResolution(
-            null,
-            searched.Length == 0
-                ? "no detection rule exists for this operating system, so the system was not searched." + suffix
-                : $"the system search found nothing usable: {searched}." + suffix);
+        return new ComponentResolution(null, SystemSearchFoundNothing(requirement, report, requiredMajor), report);
     }
 
     /// <summary>
@@ -501,6 +393,58 @@ public sealed class ComponentResolver
             "major versions automatically: download a matching " + major +
             ".x version, point EnJiin at one, or move the data with the database upgrade flow " +
             "('EnJiin database upgrade-plan' prints the verified, reversible steps).";
+    }
+
+    /// <summary>
+    /// The truthful not-found message for the user-chosen directory:
+    /// what was looked for, what was found, and - when a major is
+    /// bound - why that major is the only acceptable one.
+    /// </summary>
+    private static string UserPathFoundNothing(
+        ComponentRequirement requirement,
+        string userPath,
+        ScanReport scan,
+        int? requiredMajor)
+    {
+        var executable = GetDetectRule(requirement)?.ExecutableName ?? requirement.Id.Value;
+        var body = scan.Installations.Count > 0
+            ? scan.Summary
+            : $"the directory contains no {executable} executable"
+              + (Directory.Exists(userPath) ? string.Empty : " (the directory does not exist)");
+
+        return
+            $"the configured directory '{userPath}' contains no usable {requirement.Id}: {body}." +
+            (requiredMajor is { } userMajor
+                ? $" Only major {userMajor} is acceptable, because the local data directory belongs to that major."
+                : string.Empty);
+    }
+
+    /// <summary>
+    /// The truthful not-found message for the system search. The
+    /// "no detection rule" sentence can only appear when the manifest
+    /// genuinely declares no rule for this operating system; a rule with
+    /// no hits always reports how many places were searched.
+    /// </summary>
+    private static string SystemSearchFoundNothing(ComponentRequirement requirement, ScanReport report, int? requiredMajor)
+    {
+        var suffix = requiredMajor is { } discoveredMajor
+            ? $" Only major {discoveredMajor} is acceptable, because the local data directory belongs to that major."
+            : string.Empty;
+
+        if (GetDetectRule(requirement) is null)
+        {
+            return "no detection rule exists for this operating system, so the system was not searched." + suffix;
+        }
+
+        if (report.Installations.Count > 0)
+        {
+            return $"the system search found {report.Installations.Count} {requirement.Id} installation(s), " +
+                $"none usable: {report.Summary}." + suffix;
+        }
+
+        return $"no {requirement.Id} installation was found in the {report.Probes.Count} locations searched " +
+            "(the registry, environment variables, standard folders, package-manager locations and the PATH)." +
+            suffix;
     }
 
     /// <summary>
@@ -552,9 +496,10 @@ public sealed class ComponentResolver
     /// the only macOS PostgreSQL binaries anyone publishes are x64,
     /// and macOS runs them through Rosetta 2 - the wizard's
     /// prerequisite check names Rosetta before anything downloads.
-    /// Windows and Linux never fall across architectures: the x64
-    /// emulation there is unproven for a service component, so those
-    /// machines fall back to discovery and offline import instead.
+    /// Windows ARM64 also runs an x64 artefact, through the OS's
+    /// built-in x64 emulation. Linux never falls across architectures:
+    /// the x64 emulation there is unproven for a service component, so
+    /// those machines fall back to discovery and offline import instead.
     /// </summary>
     /// <param name="artefacts">The available artefacts.</param>
     /// <param name="runtimeIdentifier">The machine's runtime identifier; null uses the running process's.</param>
@@ -584,9 +529,11 @@ public sealed class ComponentResolver
             return sameArchitecture;
         }
 
-        // The one cross-architecture fallback the product allows: an
-        // x64 service artefact under Rosetta 2 on Apple Silicon.
-        if (os == "osx" && arch == "arm64")
+        // The cross-architecture fallbacks the product allows: an x64
+        // service artefact under Rosetta 2 on Apple Silicon, and an x64
+        // artefact under the built-in x64 emulation on Windows ARM64.
+        // Both are noted wherever the download is offered.
+        if (os is "osx" or "win" && arch == "arm64")
         {
             return artefacts.FirstOrDefault(artefact =>
             {
@@ -611,25 +558,14 @@ public sealed class ComponentResolver
         return ResolveExternalAtVersion(requirement, version, null);
     }
 
-    private ResolvedComponent? ResolveExternal(
+    /// <summary>
+    /// Builds a resolved external component from a scan winner.
+    /// </summary>
+    private static ResolvedComponent FromDetected(
         ComponentRequirement requirement,
-        string? customDirectory,
-        List<string>? probeLog = null,
-        VersionRange? range = null)
+        DetectedComponent detected,
+        string origin)
     {
-        var rule = GetDetectRule(requirement);
-        if (rule is null)
-        {
-            return null;
-        }
-
-        var detected = _detector.Detect(requirement.Id, rule, range ?? requirement.Range, customDirectory, probeLog);
-        if (detected is null)
-        {
-            return null;
-        }
-
-        var origin = customDirectory is null ? "Discovered on the system" : "Configured path";
         return new ResolvedComponent(
             requirement.Id,
             detected.Version,
@@ -652,17 +588,13 @@ public sealed class ComponentResolver
         }
 
         var exactRange = VersionRange.Parse(version.ToString());
-        var detected = _detector.Detect(requirement.Id, rule, exactRange, customDirectory);
-        return detected is null
-            ? null
-            : new ResolvedComponent(
-                requirement.Id,
-                detected.Version,
-                ComponentOrigin.External,
-                DeriveRoot(detected.BinDirectory),
-                detected.BinDirectory,
-                Path.GetFileName(detected.ExecutablePath),
-                $"Discovered on the system, pinned version: {detected.Note}.");
+        var scan = _detector.Scan(requirement.Id, rule, exactRange, customDirectory);
+        if (SystemComponentDetector.Select(requirement.Id, scan, customDirectory) is not { } detected)
+        {
+            return null;
+        }
+
+        return FromDetected(requirement, detected, "Discovered on the system, pinned version");
     }
 
     /// <summary>
@@ -707,7 +639,13 @@ public sealed class ComponentResolver
     /// </summary>
     /// <param name="requirement">The requirement.</param>
     /// <returns>The rule, or null when the manifest declares none for this OS.</returns>
-    internal static DetectRule? GetDetectRule(ComponentRequirement requirement)
+    /// <summary>
+    /// The requirement's detection rule for the running operating system,
+    /// from the embedded manifest; the same rule drives the machine scan.
+    /// </summary>
+    /// <param name="requirement">The requirement.</param>
+    /// <returns>The rule, or null when the manifest declares none for this OS.</returns>
+    public static DetectRule? GetDetectRule(ComponentRequirement requirement)
     {
         var key = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "osx" : "linux";
         return requirement.Detect?.GetValueOrDefault(key);
@@ -737,6 +675,33 @@ public sealed class ComponentResolver
         var (machineOs, machineArch) = SplitRid(machineRid);
         var (artefactOs, artefactArch) = SplitRid(artefactRid);
         return machineOs == "osx" && machineArch == "arm64" && artefactOs == "osx" && artefactArch == "x64";
+    }
+
+    /// <summary>
+    /// Whether an artefact whose runtime identifier differs from the
+    /// machine's runs under an architecture translation layer: Rosetta 2
+    /// on Apple Silicon (macOS) or the built-in x64 emulation on
+    /// Windows ARM64.
+    /// </summary>
+    /// <param name="machineRid">The machine's runtime identifier.</param>
+    /// <param name="artefactRid">The selected artefact's runtime identifier.</param>
+    /// <returns>True when the artefact runs translated.</returns>
+    public static bool RunsTranslated(string machineRid, string artefactRid)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(machineRid);
+        ArgumentException.ThrowIfNullOrWhiteSpace(artefactRid);
+
+        if (machineRid == artefactRid)
+        {
+            return false;
+        }
+
+        var (machineOs, machineArch) = SplitRid(machineRid);
+        var (artefactOs, artefactArch) = SplitRid(artefactRid);
+        return machineArch == "arm64"
+            && artefactArch == "x64"
+            && machineOs == artefactOs
+            && machineOs is "osx" or "win";
     }
 
     private static (string Os, string Arch) SplitRid(string rid)

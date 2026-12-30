@@ -67,6 +67,7 @@ public sealed record ComponentRequirement(
                     PathCandidates = pair.Value.PathCandidates.ToList(),
                     VersionArguments = pair.Value.VersionArguments.ToList(),
                     VersionPattern = pair.Value.VersionPattern,
+                    EnvironmentVariables = pair.Value.EnvironmentVariables?.ToList(),
                 }),
             HealthCheck = HealthCheck is null ? null : new HealthCheckDto
             {
@@ -335,7 +336,12 @@ public sealed class RequirementsManifest
                     $"Requirement '{id}' has a malformed {operatingSystem} detect rule.");
             }
 
-            var parsed = new DetectRule(rule.ExecutableName!, rule.PathCandidates ?? [], rule.VersionArguments, rule.VersionPattern);
+            var parsed = new DetectRule(
+                rule.ExecutableName!,
+                rule.PathCandidates ?? [],
+                rule.VersionArguments,
+                rule.VersionPattern,
+                rule.EnvironmentVariables);
             if (parsed.CompileVersionRegex() is null)
             {
                 throw new InvalidManifestException(

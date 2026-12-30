@@ -11,29 +11,54 @@
       "detect": {
         "windows": {
           "executableName": "postgres",
+          "environmentVariables": [ "PGBIN", "PGHOME", "PGROOT" ],
           "pathCandidates": [
             "registry:postgresql",
             "%ProgramFiles%\\PostgreSQL\\*\\bin",
-            "%ProgramFiles(x86)%\\PostgreSQL\\*\\bin"
+            "%ProgramFiles(x86)%\\PostgreSQL\\*\\bin",
+            "%LocalAppData%\\Programs\\PostgreSQL\\*\\bin",
+            "%UserProfile%\\scoop\\apps\\postgresql\\current\\bin",
+            "%UserProfile%\\scoop\\apps\\postgresql\\*\\bin",
+            "%ProgramData%\\chocolatey\\lib\\postgresql*\\tools\\*\\bin",
+            "%ProgramData%\\chocolatey\\bin",
+            "%LocalAppData%\\Microsoft\\WinGet\\Links",
+            "%SystemDrive%\\PostgreSQL\\*\\bin",
+            "%SystemDrive%\\PostgreSQL\\bin",
+            "%SystemDrive%\\pgsql\\bin",
+            "drives:PostgreSQL\\*\\bin",
+            "drives:pgsql\\bin"
           ],
           "versionArguments": [ "--version" ],
           "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"
         },
         "linux": {
           "executableName": "postgres",
+          "environmentVariables": [ "PGBIN", "PGHOME", "PGROOT" ],
           "pathCandidates": [
             "/usr/lib/postgresql/*/bin",
-            "/usr/pgsql-*/bin"
+            "/usr/pgsql-*/bin",
+            "/usr/local/pgsql/bin",
+            "/opt/postgresql/*/bin",
+            "/opt/pgsql/bin",
+            "/usr/local/opt/postgresql*/bin",
+            "/home/linuxbrew/.linuxbrew/opt/postgresql*/bin"
           ],
           "versionArguments": [ "--version" ],
           "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"
         },
         "osx": {
           "executableName": "postgres",
+          "environmentVariables": [ "PGBIN", "PGHOME", "PGROOT" ],
           "pathCandidates": [
+            "/Library/PostgreSQL/*/bin",
             "/Applications/Postgres.app/Contents/Versions/*/bin",
+            "~/Applications/Postgres.app/Contents/Versions/*/bin",
             "/opt/homebrew/opt/postgresql@*/bin",
-            "/usr/local/opt/postgresql@*/bin"
+            "/opt/homebrew/opt/postgresql/bin",
+            "/usr/local/opt/postgresql@*/bin",
+            "/usr/local/opt/postgresql/bin",
+            "/opt/local/lib/postgresql*/bin",
+            "/usr/local/pgsql/bin"
           ],
           "versionArguments": [ "--version" ],
           "versionPattern": "postgres \\(PostgreSQL\\) (\\d+\\.\\d+(\\.\\d+)?)"

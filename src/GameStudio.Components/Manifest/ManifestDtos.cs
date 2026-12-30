@@ -38,6 +38,8 @@ internal sealed class DetectRuleDto
     public List<string>? VersionArguments { get; set; }
 
     public string? VersionPattern { get; set; }
+
+    public List<string>? EnvironmentVariables { get; set; }
 }
 
 internal sealed class HealthCheckDto

@@ -80,6 +80,7 @@ public enum ComponentPlanState
 /// <param name="Path">The install path of a found component.</param>
 /// <param name="DownloadSizeBytes">The exact download size in bytes, when one would be downloaded.</param>
 /// <param name="Message">A human-readable explanation, always filled.</param>
+/// <param name="Scan">The structured machine scan behind this row: every location searched and every installation found, for the "Where I looked" list.</param>
 public sealed record ComponentPlan(
     string Id,
     ComponentPlanState State,
@@ -87,7 +88,112 @@ public sealed record ComponentPlan(
     ComponentOrigin? Origin,
     string? Path,
     long? DownloadSizeBytes,
-    string Message);
+    string Message,
+    ComponentScanReport? Scan = null);
+
+/// <summary>
+/// How one installation the scan found relates to what this build needs.
+/// </summary>
+public enum ComponentScanFit
+{
+    /// <summary>The version is inside the required range (and matches the data's major when one is bound).</summary>
+    Usable,
+
+    /// <summary>Below the required range.</summary>
+    TooOld,
+
+    /// <summary>Above the required range.</summary>
+    TooNew,
+
+    /// <summary>A different major than the local data directory belongs to.</summary>
+    DifferentMajorThanData,
+
+    /// <summary>The executable exists but did not run: wrong architecture or a damaged installation.</summary>
+    NotRunnable,
+}
+
+/// <summary>
+/// One location the machine scan looked at, with what it found there.
+/// </summary>
+/// <param name="Kind">Where the location came from: registry, environment, folder, path, remembered or user-chosen.</param>
+/// <param name="Location">The concrete location, ready to show to a user.</param>
+/// <param name="Result">What the probe found.</param>
+/// <param name="Detail">Optional extra context, for example the version found.</param>
+public sealed record ComponentScanProbe(string Kind, string Location, string Result, string? Detail = null);
+
+/// <summary>
+/// One installation the scan found, with how it fits the requirement.
+/// </summary>
+/// <param name="ExecutablePath">The absolute executable that was found.</param>
+/// <param name="Version">The version it printed, when it ran.</param>
+/// <param name="Fit">How it relates to the requirement.</param>
+/// <param name="Detail">The plain-language reason for <paramref name="Fit"/>, shown to the user.</param>
+/// <param name="ArchitectureNote">Set when the binary's architecture differs from the running process (emulation or Rosetta).</param>
+/// <param name="SourceKind">The probe kind that found it.</param>
+public sealed record ComponentScanInstallation(
+    string ExecutablePath,
+    string? Version,
+    ComponentScanFit Fit,
+    string Detail,
+    string? ArchitectureNote = null,
+    string SourceKind = "folder");
+
+/// <summary>
+/// The structured result of scanning this machine for one requirement:
+/// every location probed and every installation found. Drives the
+/// wizard's "Where I looked" list and the <c>components scan</c>
+/// command.
+/// </summary>
+/// <param name="Id">The component identifier.</param>
+/// <param name="Probes">Every probe, in search order.</param>
+/// <param name="Installations">Every installation found, in search order, usable or not.</param>
+public sealed record ComponentScanReport(
+    string Id,
+    IReadOnlyList<ComponentScanProbe> Probes,
+    IReadOnlyList<ComponentScanInstallation> Installations)
+{
+    /// <summary>
+    /// One plain-language sentence about what the search found.
+    /// </summary>
+    public string Summary
+    {
+        get
+        {
+            var usable = Installations.Where(i => i.Fit == ComponentScanFit.Usable).ToList();
+            if (usable.Count > 0)
+            {
+                return $"{usable.Count} usable installation(s): " +
+                    string.Join(", ", usable.Select(i => $"{i.Version} at {i.ExecutablePath}"));
+            }
+
+            if (Installations.Count > 0)
+            {
+                var found = Installations.Select(i =>
+                    $"{i.Version ?? "unknown version"} at {i.ExecutablePath} ({i.Detail})");
+                return $"{Installations.Count} installation(s) found, none usable: " + string.Join("; ", found);
+            }
+
+            return $"nothing found in {Probes.Count} location(s)";
+        }
+    }
+
+    /// <summary>An empty report, for components that are never scanned.</summary>
+    public static ComponentScanReport Empty(string id) => new(id, [], []);
+}
+
+/// <summary>
+/// The validation of a user-typed component folder: what was looked
+/// for there, and whether it can be used.
+/// </summary>
+/// <param name="Usable">True when the folder contains a usable installation.</param>
+/// <param name="Version">The version found, when usable.</param>
+/// <param name="Message">The plain-language verdict: what was looked for and what was found.</param>
+/// <param name="Scan">The probes of this folder, for the "Where I looked" list.</param>
+public sealed record ComponentPathProbe(
+    bool Usable,
+    string? Version,
+    string Message,
+    ComponentScanReport Scan);
 
 /// <summary>
 /// Resolves the on-disk location of a component this build requires, for
@@ -202,6 +308,58 @@ public interface IComponentService
     /// <param name="cancellationToken">Cancels the import.</param>
     /// <returns>The status after the import.</returns>
     Task<ComponentStatus> ImportAsync(string id, string version, string sourcePath, string entryPoint, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Scans the machine for the applicable requirements and returns the
+    /// structured report: every location searched (registry, environment
+    /// variables, standard folders, package-manager locations, the PATH,
+    /// remembered and user-chosen folders) and every installation found
+    /// with its fit. Read-only: no download, no install, nothing is
+    /// changed. The CLI's <c>components scan</c> prints the same report.
+    /// </summary>
+    /// <param name="databaseMode">The database configuration whose requirements are scanned.</param>
+    /// <param name="id">When set, only this requirement is scanned.</param>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <returns>One report per applicable requirement.</returns>
+    Task<IReadOnlyList<ComponentScanReport>> ScanAsync(
+        DatabaseMode databaseMode,
+        CancellationToken cancellationToken,
+        string? id = null);
+
+    /// <summary>
+    /// Validates a folder the user typed or picked for one requirement:
+    /// probes it for the component's executable (both the install root
+    /// and its bin subdirectory are accepted) and reports what was found,
+    /// so the UI can validate live while the user types.
+    /// </summary>
+    /// <param name="id">The component identifier.</param>
+    /// <param name="path">The folder to probe.</param>
+    /// <param name="cancellationToken">Cancels the probe.</param>
+    /// <returns>The verdict: usable with the version found, or not usable with the reason.</returns>
+    Task<ComponentPathProbe> ProbePathAsync(string id, string path, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Imports a component from a download address the user entered,
+    /// verified against the SHA-256 the user provided before anything is
+    /// extracted. The advanced path for machines whose catalog or
+    /// mirrors are unreachable: the address must be HTTPS or a local
+    /// file path, and the hash is mandatory - an unverified download is
+    /// never extracted.
+    /// </summary>
+    /// <param name="id">The component identifier.</param>
+    /// <param name="version">The exact version being imported.</param>
+    /// <param name="url">The download address (HTTPS URL or absolute file path).</param>
+    /// <param name="sha256">The expected SHA-256 of the downloaded bytes, hex-encoded; mandatory.</param>
+    /// <param name="entryPoint">The main executable inside the component.</param>
+    /// <param name="cancellationToken">Cancels the download and import.</param>
+    /// <returns>The status after the import.</returns>
+    Task<ComponentStatus> ImportFromUrlAsync(
+        string id,
+        string version,
+        string url,
+        string sha256,
+        string entryPoint,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// Removes managed versions that are neither referenced nor among the

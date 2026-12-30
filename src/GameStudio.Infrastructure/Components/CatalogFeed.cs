@@ -6,14 +6,16 @@ namespace GameStudio.Infrastructure.Components;
 /// <summary>
 /// Resolves and loads the signed component catalog. The source URL comes
 /// from the machine policy or the <c>ENJIIN_COMPONENT_CATALOG_URL</c>
-/// environment variable; both fall back to this repository's latest
-/// GitHub release asset, whose download URL redirects to the actual file
-/// (the HTTP transport follows redirects). While the repository is
-/// private the default URL answers 404/403, which means "feed
-/// unavailable": the loader returns no catalog and the run continues
-/// from the managed store, user paths and system discovery. An
-/// unverified or unreachable catalog is reported as absent, never as
-/// usable.
+/// environment variable; both fall back to the repository's rolling
+/// <c>component-catalog</c> release, whose download URL never changes
+/// and never depends on which release GitHub's <c>releases/latest</c>
+/// points at (ADR 0020 - the latest-release redirect ignores
+/// pre-releases, which once left every nightly install without a
+/// catalog). The HTTP transport follows redirects. When the feed is
+/// unreachable or unverified, the loader returns no catalog and the
+/// run continues from the embedded baseline, the managed store, user
+/// paths and system discovery. An unverified or unreachable catalog
+/// is reported as absent, never as usable.
 /// </summary>
 public static class CatalogFeed
 {
@@ -21,12 +23,15 @@ public static class CatalogFeed
     public const string CatalogUrlVariable = "ENJIIN_COMPONENT_CATALOG_URL";
 
     /// <summary>
-    /// The default catalog location: the latest release of this
-    /// repository, where release.yml uploads component-catalog.json and
-    /// its .sig beside it.
+    /// The default catalog location: the rolling GitHub release tagged
+    /// <c>component-catalog</c>, kept current by the catalog-publish
+    /// workflow (weekly and whenever the catalog sources change). The
+    /// URL is stable: it serves the newest catalog whatever the app's
+    /// release channel is, and pre-release-only repositories still get
+    /// a 200 instead of the 404 that <c>releases/latest</c> answers.
     /// </summary>
     public const string DefaultCatalogUrl =
-        "https://github.com/hatamihanzamorteza/EnJiin/releases/latest/download/component-catalog.json";
+        "https://github.com/hatamihanzamorteza/EnJiin/releases/download/component-catalog/component-catalog.json";
 
     /// <summary>
     /// Resolves the catalog URL: the machine policy outranks the

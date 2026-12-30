@@ -3,6 +3,7 @@ using GameStudio.Components.Catalog;
 using GameStudio.Components.Manifest;
 using GameStudio.Components.Model;
 using GameStudio.Components.Resolution;
+using GameStudio.Components.Scanning;
 using GameStudio.Components.Store;
 using GameStudio.Components.Tests.Fakes;
 using GameStudio.Platform.Policy;
@@ -446,11 +447,11 @@ public class ComponentResolverTests : IDisposable
     }
 
     [Fact]
-    public void SelectArtefact_never_falls_across_architectures_on_Windows()
+    public void SelectArtefact_lets_a_windows_arm64_machine_run_the_x64_build_under_emulation()
     {
-        // The x64 emulation on Windows-arm64 is unproven for a service
-        // component; the decision (ADR 0016) keeps those machines on
-        // discovery and offline import.
+        // Windows ARM64 runs x64 binaries through the OS's built-in
+        // emulation (ADR 0021): the artefact is offered and the wizard
+        // notes the translation, the same way Rosetta is noted on macOS.
         var artefacts = new List<CatalogArtefact>
         {
             new("win-x64", "https://x/a", [], new string('a', 64), 10, ArchiveType.Raw, "postgres"),
@@ -458,7 +459,10 @@ public class ComponentResolverTests : IDisposable
 
         var selected = ComponentResolver.SelectArtefact(artefacts, runtimeIdentifier: "win-arm64");
 
-        Assert.Null(selected);
+        Assert.NotNull(selected);
+        Assert.Equal("win-x64", selected!.RuntimeId);
+        Assert.True(ComponentResolver.RunsTranslated("win-arm64", "win-x64"));
+        Assert.False(ComponentResolver.RunsUnderRosetta("win-arm64", "win-x64"));
     }
 
     [Fact]
@@ -510,26 +514,32 @@ public class ComponentResolverTests : IDisposable
             _inBin = inBin;
         }
 
-        public DetectedComponent? Detect(
+        public ScanReport Scan(
             ComponentId id,
             DetectRule rule,
             VersionRange range,
             string? customDirectory,
-            List<string>? probeLog = null)
+            int? requiredMajor = null,
+            IReadOnlyList<string>? rememberedDirectories = null)
         {
             var directory = customDirectory ?? _root;
-            probeLog?.Add($"{Path.Combine(directory, "bin", "postgres")} - did not run or no version printed");
+            var probes = new List<ScanProbe>
+            {
+                new("folder", Path.Combine(directory, "bin", "postgres"), _version is null ? "did not run" : $"version {_version}"),
+            };
+
             if (_version is null || !range.IsSatisfiedBy(_version))
             {
-                return null;
+                return new ScanReport(id.Value, probes, []);
             }
 
             var binDirectory = _inBin ? Path.Combine(directory, "bin") : directory;
-            return new DetectedComponent(
-                _version,
-                binDirectory,
-                Path.Combine(binDirectory, "postgres"),
-                $"version {_version} at {Path.Combine(binDirectory, "postgres")}");
+            var executable = Path.Combine(binDirectory, "postgres");
+            var fit = range.IsSatisfiedBy(_version) ? InstallationFit.Usable : InstallationFit.TooOld;
+            return new ScanReport(
+                id.Value,
+                probes,
+                [new ScannedInstallation(executable, _version, fit, $"version {_version} is inside the required range {range}", SourceKind: "folder")]);
         }
     }
 }
@@ -559,16 +569,18 @@ public class SystemComponentDetectorTests : IDisposable
         runner.On(executable, _ => new ProcessResult(0, "postgres (PostgreSQL) 17.5", string.Empty, TimedOut: false));
 
         var detector = new SystemComponentDetector(runner);
-        var detected = detector.Detect(
+        var report = detector.Scan(
             ComponentId.Parse("postgresql"),
             new DetectRule("postgres", [Path.Combine(_root, "bin")], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
             VersionRange.Parse(">=16.4 <18"),
-            customDirectory: null);
+            null);
+        var detected = SystemComponentDetector.Select(ComponentId.Parse("postgresql"), report, null);
 
         Assert.NotNull(detected);
         // The probe printed "17.5"; the detector zero-pads it.
         Assert.Equal(ComponentVersion.Parse("17.5.0"), detected!.Version);
         Assert.Equal(executable, detected.ExecutablePath);
+        Assert.Contains(report.Installations, installation => installation.Fit == InstallationFit.Usable);
     }
 
     [Fact]
@@ -582,13 +594,15 @@ public class SystemComponentDetectorTests : IDisposable
         runner.On(executable, _ => new ProcessResult(0, "postgres (PostgreSQL) 19.0", string.Empty, TimedOut: false));
 
         var detector = new SystemComponentDetector(runner);
-        var detected = detector.Detect(
+        var report = detector.Scan(
             ComponentId.Parse("postgresql"),
             new DetectRule("postgres", [Path.Combine(_root, "bin")], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
             VersionRange.Parse(">=16.4 <18"),
-            customDirectory: null);
+            null);
+        var detected = SystemComponentDetector.Select(ComponentId.Parse("postgresql"), report, null);
 
         Assert.Null(detected);
+        Assert.Contains(report.Installations, installation => installation.Fit == InstallationFit.TooNew);
     }
 
     [Fact]
@@ -604,13 +618,15 @@ public class SystemComponentDetectorTests : IDisposable
         runner.On(executable, _ => new ProcessResult(126, string.Empty, "cannot execute binary file", TimedOut: false));
 
         var detector = new SystemComponentDetector(runner);
-        var detected = detector.Detect(
+        var report = detector.Scan(
             ComponentId.Parse("postgresql"),
             new DetectRule("postgres", [Path.Combine(_root, "bin")], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
             VersionRange.Parse(">=16.4"),
-            customDirectory: null);
+            null);
+        var detected = SystemComponentDetector.Select(ComponentId.Parse("postgresql"), report, null);
 
         Assert.Null(detected);
+        Assert.Contains(report.Installations, installation => installation.Fit == InstallationFit.NotRunnable);
     }
 
     [Fact]
@@ -631,11 +647,12 @@ public class SystemComponentDetectorTests : IDisposable
         runner.On(systemExecutable, _ => new ProcessResult(0, "postgres (PostgreSQL) 17.5.0", string.Empty, TimedOut: false));
 
         var detector = new SystemComponentDetector(runner);
-        var detected = detector.Detect(
+        var report = detector.Scan(
             ComponentId.Parse("postgresql"),
             new DetectRule("postgres", [systemBin], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
             VersionRange.Parse(">=16.4"),
-            customDirectory: customBin);
+            customBin);
+        var detected = SystemComponentDetector.Select(ComponentId.Parse("postgresql"), report, customBin);
 
         Assert.NotNull(detected);
         Assert.Equal(executable, detected!.ExecutablePath);
@@ -661,11 +678,12 @@ public class SystemComponentDetectorTests : IDisposable
             runner.On(executable, _ => new ProcessResult(0, "postgres (PostgreSQL) 16.4.2", string.Empty, TimedOut: false));
 
             var detector = new SystemComponentDetector(runner);
-            var detected = detector.Detect(
+            var report = detector.Scan(
                 ComponentId.Parse("postgresql"),
                 new DetectRule("postgres", [], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
                 VersionRange.Parse(">=16.4 <18"),
-                customDirectory: null);
+                null);
+            var detected = SystemComponentDetector.Select(ComponentId.Parse("postgresql"), report, null);
 
             Assert.NotNull(detected);
             Assert.Equal(ComponentVersion.Parse("16.4.2"), detected!.Version);
@@ -694,11 +712,12 @@ public class SystemComponentDetectorTests : IDisposable
         runner.On(executable, _ => new ProcessResult(0, "postgres (PostgreSQL) 17.5", string.Empty, TimedOut: false));
 
         var detector = new SystemComponentDetector(runner);
-        var detected = detector.Detect(
+        var report = detector.Scan(
             ComponentId.Parse("postgresql"),
             new DetectRule("postgres", [], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
             VersionRange.Parse(">=16.4 <18"),
-            customDirectory: installRoot);
+            installRoot);
+        var detected = SystemComponentDetector.Select(ComponentId.Parse("postgresql"), report, installRoot);
 
         Assert.NotNull(detected);
         Assert.Equal(executable, detected!.ExecutablePath);
@@ -725,11 +744,12 @@ public class SystemComponentDetectorTests : IDisposable
         runner.On(Path.Combine(newer, ToolName("postgres")), _ => new ProcessResult(0, "postgres (PostgreSQL) 17.2", string.Empty, TimedOut: false));
 
         var detector = new SystemComponentDetector(runner);
-        var detected = detector.Detect(
+        var report = detector.Scan(
             ComponentId.Parse("postgresql"),
             new DetectRule("postgres", [older, newer], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
             VersionRange.Parse(">=16.4 <18"),
-            customDirectory: null);
+            null);
+        var detected = SystemComponentDetector.Select(ComponentId.Parse("postgresql"), report, null);
 
         Assert.NotNull(detected);
         Assert.Equal(ComponentVersion.Parse("17.2.0"), detected!.Version);
@@ -758,11 +778,12 @@ public class SystemComponentDetectorTests : IDisposable
 
             var detector = new SystemComponentDetector(runner, new PathCandidateExpander());
             var windowsSpelling = OperatingSystem.IsWindows() ? "%ENJIIN_TEST_PG_ROOT%\\bin" : "${ENJIIN_TEST_PG_ROOT}/bin";
-            var detected = detector.Detect(
+            var report = detector.Scan(
                 ComponentId.Parse("postgresql"),
                 new DetectRule("postgres", [windowsSpelling], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
                 VersionRange.Parse(">=16.4"),
-                customDirectory: null);
+                null);
+            var detected = SystemComponentDetector.Select(ComponentId.Parse("postgresql"), report, null);
 
             Assert.NotNull(detected);
             Assert.Equal(executable, detected!.ExecutablePath);
@@ -794,11 +815,12 @@ public class SystemComponentDetectorTests : IDisposable
 
         var detector = new SystemComponentDetector(runner, new PathCandidateExpander());
         var pattern = Path.Combine(root, "*") + Path.DirectorySeparatorChar + "bin";
-        var detected = detector.Detect(
+        var report = detector.Scan(
             ComponentId.Parse("postgresql"),
             new DetectRule("postgres", [pattern], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
             VersionRange.Parse(">=16.4 <18"),
-            customDirectory: null);
+            null);
+        var detected = SystemComponentDetector.Select(ComponentId.Parse("postgresql"), report, null);
 
         Assert.NotNull(detected);
         Assert.Equal(ComponentVersion.Parse("17.5.0"), detected!.Version);
@@ -824,11 +846,12 @@ public class SystemComponentDetectorTests : IDisposable
         var expander = new PathCandidateExpander(new FakeRegistryLookup(
             new RegistryInstallation(installRoot, "17.4", @"HKLM\SOFTWARE\PostgreSQL\Installations\postgresql-x64-17")));
         var detector = new SystemComponentDetector(runner, expander);
-        var detected = detector.Detect(
+        var report = detector.Scan(
             ComponentId.Parse("postgresql"),
             new DetectRule("postgres", ["registry:postgresql"], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
             VersionRange.Parse(">=16.4"),
-            customDirectory: null);
+            null);
+        var detected = SystemComponentDetector.Select(ComponentId.Parse("postgresql"), report, null);
 
         Assert.NotNull(detected);
         Assert.Equal(executable, detected!.ExecutablePath);
@@ -846,16 +869,20 @@ public class SystemComponentDetectorTests : IDisposable
         var runner = new FakeProcessRunner();
 
         var detector = new SystemComponentDetector(runner);
-        var log = new List<string>();
-        var detected = detector.Detect(
+        var report = detector.Scan(
             ComponentId.Parse("postgresql"),
             new DetectRule("postgres", [], ["--version"], @"postgres \(PostgreSQL\) (\d+\.\d+(\.\d+)?)"),
             VersionRange.Parse(">=16.4"),
-            customDirectory: chosen,
-            probeLog: log);
+            chosen);
+        var detected = SystemComponentDetector.Select(ComponentId.Parse("postgresql"), report, chosen);
 
         Assert.Null(detected);
-        Assert.Contains(log, line => line.Contains("postgres", StringComparison.Ordinal));
+        // The report names what was looked for, even when nothing was
+        // found: the "Where I looked" list can never be empty here.
+        Assert.Contains(
+            report.Probes,
+            probe => probe.Result == "no executable" && probe.Detail?.Contains("postgres", StringComparison.Ordinal) == true);
+        Assert.Contains(report.Probes, probe => probe.Result == "no executable" && probe.Location == chosen);
     }
 
     /// <inheritdoc />

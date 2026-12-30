@@ -4,6 +4,7 @@ using GameStudio.Components.Catalog;
 using GameStudio.Components.Manifest;
 using GameStudio.Components.Model;
 using GameStudio.Components.Resolution;
+using GameStudio.Components.Scanning;
 using GameStudio.Components.Store;
 using GameStudio.Platform.Policy;
 using GameStudio.Platform.Processes;
@@ -12,24 +13,54 @@ using Microsoft.Extensions.Logging;
 namespace GameStudio.Infrastructure.Components;
 
 /// <summary>
-/// A catalog document pair as downloaded, ready for signature
-/// verification and parsing.
+/// A catalog document pair, ready for signature verification and
+/// parsing. The signature is null for the unsigned development
+/// baseline, which only Debug builds and machine policy accept.
 /// </summary>
 /// <param name="Document">The exact catalog bytes.</param>
-/// <param name="Signature">The detached signature bytes.</param>
-public sealed record CatalogDocument(byte[] Document, byte[] Signature);
+/// <param name="Signature">The detached signature bytes, when signed.</param>
+public sealed record CatalogDocument(byte[] Document, byte[]? Signature);
+
+/// <summary>
+/// A verified catalog, with where it came from: every build carries a
+/// baseline catalog embedded in its assembly (signed in CI, unsigned
+/// in development), and the online feed can only refresh it, never
+/// replace it with something older.
+/// </summary>
+/// <param name="Catalog">The parsed catalog.</param>
+/// <param name="Signed">True when the catalog carries a valid signature.</param>
+/// <param name="Source">Where it came from: "baseline" or "online".</param>
+public sealed record LoadedCatalog(ComponentCatalog Catalog, bool Signed, string Source)
+{
+    /// <summary>Formats the catalog origin for diagnostics.</summary>
+    /// <returns>The origin text.</returns>
+    public string Describe() => $"{Source} (sequence {Catalog.Sequence}, signed: {Signed})";
+}
 
 /// <summary>
 /// The production <see cref="IComponentService"/>: binds the component
 /// subsystem to the application port. The host supplies the requirements
-/// manifest (embedded in the build) and a catalog loader (network or
-/// file, respecting the machine policy); this service decides what is
-/// resolved, what must be acquired, and what is healthy.
+/// manifest (embedded in the build), the embedded baseline catalog
+/// (verified once against the pinned trust root) and an online catalog
+/// loader; this service decides what is resolved, what must be
+/// acquired, and what is healthy.
+///
+/// Catalog precedence (ADR 0020): the embedded baseline is always
+/// available; the online catalog is only a refresh, accepted when it is
+/// reachable, validly signed, not expired and not older than either
+/// the baseline or the highest sequence this machine ever accepted
+/// (the persisted anti-rollback rule). When the refresh fails for any
+/// reason the baseline is used silently, with a log line - a user
+/// only ever sees "cannot download" when the machine is offline by
+/// policy or genuinely has no internet, which the wizard checks
+/// separately and says in plain words.
 /// </summary>
 public sealed class ComponentService : IComponentService, IComponentLocator
 {
     private readonly RequirementsManifest _manifest;
     private readonly Func<CancellationToken, Task<CatalogDocument?>> _catalogLoader;
+    private readonly Func<CatalogDocument?>? _baselineProvider;
+    private readonly bool _allowUnsignedBaseline;
     private readonly ICatalogVerifier _catalogVerifier;
     private readonly ManagedComponentStore _store;
     private readonly MachinePolicy _policy;
@@ -42,11 +73,14 @@ public sealed class ComponentService : IComponentService, IComponentLocator
     private readonly ILogger<ComponentService>? _logger;
     private readonly Func<string> _runtimeIdProvider;
 
+    private LoadedCatalog? _loadedCatalog;
+    private bool _catalogDecided;
+
     /// <summary>
     /// Initializes the service.
     /// </summary>
     /// <param name="manifest">The build's requirements manifest.</param>
-    /// <param name="catalogLoader">Loads the signed catalog; returns null when no source is reachable or configured.</param>
+    /// <param name="catalogLoader">Loads the online catalog; returns null when no source is reachable or configured.</param>
     /// <param name="catalogVerifier">Verifies catalog signatures with the embedded public key.</param>
     /// <param name="componentsRoot">The resolved components root.</param>
     /// <param name="policy">The machine policy.</param>
@@ -58,6 +92,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
     /// <param name="options">Acquisition tunables.</param>
     /// <param name="logger">Optional logger.</param>
     /// <param name="runtimeIdProvider">The machine's runtime identifier, for tests; null uses the running process's.</param>
+    /// <param name="baselineProvider">Reads the baseline catalog embedded in the application assembly (document and signature bytes); null means the build carries none and the online feed is the only source.</param>
     public ComponentService(
         RequirementsManifest manifest,
         Func<CancellationToken, Task<CatalogDocument?>> catalogLoader,
@@ -71,7 +106,8 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         ComponentConsentContext? consent = null,
         AcquisitionOptions? options = null,
         ILogger<ComponentService>? logger = null,
-        Func<string>? runtimeIdProvider = null)
+        Func<string>? runtimeIdProvider = null,
+        Func<CatalogDocument?>? baselineProvider = null)
     {
         _manifest = manifest ?? throw new ArgumentNullException(nameof(manifest));
         _catalogLoader = catalogLoader ?? throw new ArgumentNullException(nameof(catalogLoader));
@@ -87,6 +123,25 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         _logger = logger;
         _runtimeIdProvider = runtimeIdProvider
             ?? (() => System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier);
+        _baselineProvider = baselineProvider;
+        _allowUnsignedBaseline = IsUnsignedBaselineAllowed(_policy);
+    }
+
+    /// <summary>
+    /// Whether an unsigned (development) baseline catalog is acceptable:
+    /// in Debug builds, or when the machine policy explicitly allows it
+    /// (the administrator's decision). A release build without the
+    /// policy never trusts an unsigned catalog.
+    /// </summary>
+    /// <param name="policy">The machine policy.</param>
+    /// <returns>True when the unsigned development baseline may be used.</returns>
+    internal static bool IsUnsignedBaselineAllowed(MachinePolicy policy)
+    {
+#if DEBUG
+        return true;
+#else
+        return policy.AllowUnsignedBaseline == true;
+#endif
     }
 
     /// <summary>
@@ -108,11 +163,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         // Loaded lazily on the first component that does not resolve
         // locally, exactly like reconciliation: a machine whose
         // requirements all exist locally never touches the network.
-        ComponentCatalog? catalog = null;
-        var catalogLoaded = false;
-
-        var acquirer = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options);
-        var resolver = new ComponentResolver(_store, new SystemComponentDetector(_processRunner, _pathCandidateExpander));
+        var catalog = default(LoadedCatalog?);
 
         foreach (var requirement in _manifest.Requirements)
         {
@@ -129,9 +180,10 @@ public sealed class ComponentService : IComponentService, IComponentLocator
                 continue;
             }
 
-            var resolution = resolver.ResolveDetailed(requirement, _policy, _userPaths, RequiredMajor(requirement.Id));
+            var resolution = Resolver().ResolveDetailed(requirement, _policy, _userPaths, RequiredMajor(requirement.Id));
             if (resolution.Component is { } resolved)
             {
+                var acquirer = Acquirer();
                 var status = await ToStatusAsync(resolved, acquirer, requirement).ConfigureAwait(false);
                 plans.Add(new ComponentPlan(
                     requirement.Id.Value,
@@ -140,17 +192,17 @@ public sealed class ComponentService : IComponentService, IComponentLocator
                     status.Origin,
                     resolved.Root,
                     DownloadSizeBytes: null,
-                    status.Message));
+                    status.Message,
+                    Scan: ToPort(resolution.Scan)));
                 continue;
             }
 
-            if (!catalogLoaded)
+            if (catalog is null && !_catalogDecided)
             {
-                catalog = await LoadCatalogAsync(cancellationToken).ConfigureAwait(false);
-                catalogLoaded = true;
+                catalog = await SelectCatalogAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            plans.Add(PlanDownload(requirement, catalog, resolution.Report));
+            plans.Add(PlanDownload(requirement, catalog, resolution.Report, resolution.Scan));
         }
 
         return plans;
@@ -158,31 +210,40 @@ public sealed class ComponentService : IComponentService, IComponentLocator
 
     private ComponentPlan PlanDownload(
         ComponentRequirement requirement,
-        ComponentCatalog? catalog,
-        string? resolutionReport)
+        LoadedCatalog? catalog,
+        string? resolutionReport,
+        GameStudio.Components.Scanning.ScanReport? scan)
     {
         var why = Suffix(resolutionReport);
 
         if (_policy.Offline == true)
         {
             return PlannedUnavailable(requirement,
-                "The offline policy is set and the component is not installed. Use an existing " +
-                "installation, or import the component from a local bundle." + why);
+                "This machine is set to work offline, so nothing can be downloaded. Use an existing " +
+                "installation, or import the component from a file you already have." + why,
+                scan);
         }
 
         if (catalog is null)
         {
+            // Only reachable when the build carries no baseline (a
+            // development build without one) and the online feed is
+            // unreachable, invalid or refused. A release build embeds a
+            // verified baseline, so its users never see this (proven by
+            // the embedded-catalog tests).
             return PlannedUnavailable(requirement,
-                "The component catalog could not be loaded or verified, so nothing can be " +
-                "downloaded. An existing installation can still be used, or the component can " +
-                "be imported offline." + why);
+                "Downloading is not possible: this build has no download list (nothing was embedded, and " +
+                "none could be downloaded). Use an existing installation, or import the component from a " +
+                "file you already have." + why,
+                scan);
         }
 
-        var entry = catalog.Find(requirement.Id);
+        var entry = catalog.Catalog.Find(requirement.Id);
         if (entry is null)
         {
             return PlannedUnavailable(requirement,
-                "The component is required by this build but is not in the catalog." + why);
+                "This build needs the component, but its download list has no entry for it." + why,
+                scan);
         }
 
         var selection = ComponentResolver.SelectForAcquisition(
@@ -190,13 +251,19 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         if (selection is null)
         {
             return PlannedUnavailable(requirement,
-                $"The catalog has no version of '{requirement.Id}' matching {requirement.Range} " +
-                $"for this platform." + why);
+                $"The download list has no version of '{requirement.Id}' matching {requirement.Range} " +
+                $"for this kind of machine." + why,
+                scan);
         }
 
         var (version, artefact) = selection.Value;
         var architectureNote = ComponentResolver.RunsUnderRosetta(_runtimeIdProvider(), artefact.RuntimeId)
             ? " The download is an x64 build that runs under Rosetta on this Mac."
+            : ComponentResolver.RunsTranslated(_runtimeIdProvider(), artefact.RuntimeId)
+                ? $" The download is an {artefact.RuntimeId} build that runs under the built-in x64 emulation on this {RuntimeArchitecture()} machine."
+                : string.Empty;
+        var sourceNote = catalog.Source == "baseline"
+            ? " The download list is the copy built into this app, so it works even when the app's website is unreachable."
             : string.Empty;
         return new ComponentPlan(
             requirement.Id.Value,
@@ -205,10 +272,17 @@ public sealed class ComponentService : IComponentService, IComponentLocator
             Application.ComponentOrigin.Managed,
             Path: null,
             artefact.Size,
-            $"Not installed; the catalog offers {version} ({FormatSize(artefact.Size)} to download).{architectureNote}");
+            $"Not installed; version {version} can be downloaded ({FormatSize(artefact.Size)}).{architectureNote}{sourceNote}",
+            Scan: ToPort(scan));
     }
 
-    private static ComponentPlan PlannedUnavailable(ComponentRequirement requirement, string message)
+    private static string RuntimeArchitecture() =>
+        System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+
+    private static ComponentPlan PlannedUnavailable(
+        ComponentRequirement requirement,
+        string message,
+        GameStudio.Components.Scanning.ScanReport? scan = null)
     {
         return new ComponentPlan(
             requirement.Id.Value,
@@ -217,7 +291,8 @@ public sealed class ComponentService : IComponentService, IComponentLocator
             Origin: null,
             Path: null,
             DownloadSizeBytes: null,
-            message);
+            message,
+            Scan: ToPort(scan));
     }
 
     private static string Suffix(string? resolutionReport)
@@ -246,23 +321,16 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         var statuses = new List<ComponentStatus>(requirements.Count);
         var referenced = new List<(ComponentId Id, ComponentVersion Version)>();
 
-        // Loaded lazily on the first component that does not resolve
-        // locally (see the loop).
-        ComponentCatalog? catalog = null;
-        var catalogLoaded = false;
-
-        var acquirer = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options with { MirrorOverride = _policy.ComponentMirrorUrl });
-        var detector = new SystemComponentDetector(_processRunner, _pathCandidateExpander);
-        var resolver = new ComponentResolver(_store, detector);
+        var catalog = default(LoadedCatalog?);
 
         foreach (var requirement in requirements)
         {
-            var resolution = resolver.ResolveDetailed(requirement, _policy, _userPaths, RequiredMajor(requirement.Id));
+            var resolution = Resolver().ResolveDetailed(requirement, _policy, _userPaths, RequiredMajor(requirement.Id));
             var resolved = resolution.Component;
 
             if (resolved is not null)
             {
-                var status = await ToStatusAsync(resolved, acquirer, requirement).ConfigureAwait(false);
+                var status = await ToStatusAsync(resolved, Acquirer(), requirement).ConfigureAwait(false);
                 if (status.IsUsable)
                 {
                     referenced.Add((resolved.Id, resolved.Version));
@@ -272,17 +340,17 @@ public sealed class ComponentService : IComponentService, IComponentLocator
                 continue;
             }
 
-            // The catalog is loaded lazily on the first miss: a run whose
-            // requirements all resolve locally never touches the network.
-            if (!catalogLoaded)
+            // The catalog is decided lazily on the first miss: a run
+            // whose requirements all resolve locally never touches the
+            // network.
+            if (catalog is null && !_catalogDecided)
             {
-                catalog = await LoadCatalogAsync(cancellationToken).ConfigureAwait(false);
-                catalogLoaded = true;
+                catalog = await SelectCatalogAsync(cancellationToken).ConfigureAwait(false);
             }
 
             var report = resolution.Report;
             var acquired = await AcquireAsync(
-                acquirer, catalog, requirement, report, cancellationToken, RequiredMajor(requirement.Id), options).ConfigureAwait(false);
+                Acquirer(), catalog, requirement, report, cancellationToken, RequiredMajor(requirement.Id), options).ConfigureAwait(false);
             if (acquired is { IsUsable: true, Version: not null })
             {
                 referenced.Add((requirement.Id, ComponentVersion.Parse(acquired.Version)));
@@ -300,7 +368,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
 
     private async Task<ComponentStatus?> AcquireAsync(
         ComponentAcquirer acquirer,
-        ComponentCatalog? catalog,
+        LoadedCatalog? catalog,
         ComponentRequirement requirement,
         string? resolutionReport,
         CancellationToken cancellationToken,
@@ -311,21 +379,21 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         if (_policy.Offline == true)
         {
             return Unusable(requirement,
-                "The machine policy sets offline mode, and the component is not installed. " +
-                "Import it from a local bundle or install it manually." + why);
+                "This machine is set to work offline, and the component is not installed. " +
+                "Import it from a file, or point at an existing installation." + why);
         }
 
         if (catalog is null)
         {
             return Unusable(requirement,
-                "The component catalog could not be loaded or verified; nothing can be downloaded. " +
-                "Install the component manually and point the application at it, or import it offline." + why);
+                "No download list is available in this build, so nothing can be downloaded. " +
+                "Install the component manually and point the application at it, or import it from a file." + why);
         }
 
-        var entry = catalog.Find(requirement.Id);
+        var entry = catalog.Catalog.Find(requirement.Id);
         if (entry is null)
         {
-            return Unusable(requirement, "The component is required by this build but is not in the catalog." + why);
+            return Unusable(requirement, "The component is required by this build but is not in the download list." + why);
         }
 
         var selection = ComponentResolver.SelectForAcquisition(
@@ -336,7 +404,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
                 ? $" for major version {major} (the local data directory belongs to that major)"
                 : string.Empty;
             return Unusable(requirement,
-                $"The catalog has no version of '{requirement.Id}' matching {requirement.Range}{majorNote} for this platform." + why);
+                $"The download list has no version of '{requirement.Id}' matching {requirement.Range}{majorNote} for this platform." + why);
         }
 
         var (version, artefact) = selection.Value;
@@ -356,7 +424,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         {
             return Unusable(requirement,
                 $"This machine already has '{requirement.Id}' {newestInstalled}, which is newer than the " +
-                $"{version} the catalog offers; a component never rolls back to an older version. " +
+                $"{version} the download list offers; a component never rolls back to an older version. " +
                 "Remove the newer installation first (Settings > Storage) if that is really intended." + why);
         }
 
@@ -418,7 +486,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
             Application.ComponentOrigin.Managed,
             install.InstallPath,
             IsUsable: true,
-            $"Installed from the catalog to {install.InstallPath}.",
+            $"Installed from the download list to {install.InstallPath}.",
             BinDirectory: Path.GetDirectoryName(
                 Path.Combine(install.InstallPath!, artefact.EntryPoint.Replace('/', Path.DirectorySeparatorChar))));
     }
@@ -480,9 +548,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
             return null;
         }
 
-        var resolution = new ComponentResolver(
-            _store,
-            new SystemComponentDetector(_processRunner, _pathCandidateExpander))
+        var resolution = Resolver()
             .ResolveDetailed(requirement, _policy, _userPaths, RequiredMajor(componentId));
         return resolution.Component is { } resolved
             ? new ComponentLocation(resolved.Id.Value, resolved.Root, resolved.BinDirectory, resolved.Version.ToString())
@@ -528,7 +594,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
             return Directory.Exists(_store.GetInstallDirectory(componentId, newest.Version));
         }
 
-        var acquirer = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options);
+        var acquirer = Acquirer();
         var binDirectory = Path.GetDirectoryName(
             Path.Combine(_store.GetInstallDirectory(componentId, newest.Version),
                 newest.EntryPoint.Replace('/', Path.DirectorySeparatorChar)))!;
@@ -549,15 +615,129 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         var componentId = ComponentId.Parse(id);
         var parsedVersion = ComponentVersion.Parse(version);
 
-        var acquirer = new ComponentAcquirer(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options);
-        var import = await acquirer.ImportAsync(
+        var import = await Acquirer().ImportAsync(
             componentId,
             parsedVersion,
             sourcePath,
             DetermineArchiveType(sourcePath),
             entryPoint,
-            cancellationToken);
+            cancellationToken)
+            .ConfigureAwait(false);
 
+        return ToImportStatus(id, version, entryPoint, import);
+    }
+
+    /// <inheritdoc />
+    public async Task<ComponentStatus> ImportFromUrlAsync(
+        string id,
+        string version,
+        string url,
+        string sha256,
+        string entryPoint,
+        CancellationToken cancellationToken)
+    {
+        var componentId = ComponentId.Parse(id);
+        var parsedVersion = ComponentVersion.Parse(version);
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return UnusableImport(id, version, "The download address is empty.");
+        }
+
+        if (string.IsNullOrWhiteSpace(sha256)
+            || sha256.Trim().Length != 64
+            || !sha256.Trim().All(Uri.IsHexDigit))
+        {
+            return UnusableImport(id, version,
+                "The SHA-256 is missing or malformed: it must be 64 hexadecimal characters. " +
+                "Nothing is downloaded without the expected hash.");
+        }
+
+        InstallResult import;
+        Uri? parsed = null;
+        var isFilePath = url!.StartsWith('/') || (url.Length > 2 && url[1] == ':');
+        var isFileUrl = !isFilePath
+            && Uri.TryCreate(url, UriKind.Absolute, out parsed)
+            && parsed.IsFile;
+
+        if (!isFilePath && !isFileUrl
+            && (!Uri.TryCreate(url, UriKind.Absolute, out parsed)
+                || parsed.Scheme != Uri.UriSchemeHttps))
+        {
+            return UnusableImport(id, version,
+                "The address must be an HTTPS URL or the path of a local file.");
+        }
+
+        if (isFilePath || isFileUrl)
+        {
+            var path = isFilePath ? url! : parsed!.LocalPath;
+            if (!File.Exists(path))
+            {
+                return UnusableImport(id, version, $"'{path}' does not exist.");
+            }
+
+            var localHash = await Sha256HexAsync(path, cancellationToken).ConfigureAwait(false);
+            if (!string.Equals(localHash, sha256.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return UnusableImport(id, version,
+                    $"The SHA-256 of '{path}' is {localHash}, not the expected {sha256.Trim()}; nothing was imported.");
+            }
+
+            import = await Acquirer().ImportAsync(
+                componentId, parsedVersion, path, DetermineArchiveType(path), entryPoint, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            // A synthesized artefact: size unknown (0 disables the
+            // pre-download disk-space estimate), the user's hash is
+            // mandatory, and every mirror the catalog lists is skipped -
+            // the user named exactly one source.
+            var artefact = new CatalogArtefact(
+                "user",
+                url!.Trim(),
+                [],
+                sha256.Trim().ToLowerInvariant(),
+                Size: 0,
+                DetermineArchiveTypeFromUrl(url),
+                entryPoint.Trim());
+            import = await Acquirer().InstallAsync(
+                componentId, parsedVersion, artefact, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (import is { IsUsable: true })
+        {
+            _logger?.LogInformation(
+                "Imported '{Id}' {Version} from a user-entered address (hash-verified).",
+                componentId.Value,
+                parsedVersion);
+        }
+
+        return ToImportStatus(id, version, entryPoint, import);
+    }
+
+    private const string artefactRuntimeIdPlaceholder = "user";
+    private static ArchiveType DetermineArchiveTypeFromUrl(string url)
+    {
+        var path = url.Split('?', '#')[0];
+        return path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+            ? ArchiveType.Zip
+            : path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase)
+                ? ArchiveType.TarGz
+                : ArchiveType.Raw;
+    }
+
+    private static async Task<string> Sha256HexAsync(string path, CancellationToken cancellationToken)
+    {
+        await using var stream = File.OpenRead(path);
+        using var hasher = System.Security.Cryptography.SHA256.Create();
+        var hash = await hasher.ComputeHashAsync(stream, cancellationToken).ConfigureAwait(false);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private static ComponentStatus ToImportStatus(string id, string version, string entryPoint, InstallResult import)
+    {
         return new ComponentStatus(
             id,
             version,
@@ -567,6 +747,97 @@ public sealed class ComponentService : IComponentService, IComponentLocator
             import.IsUsable ? $"Imported to {import.InstallPath}." : import.Message ?? "The import failed.",
             BinDirectory: import.InstallPath is null ? null : Path.GetDirectoryName(
                 Path.Combine(import.InstallPath, entryPoint.Replace('/', Path.DirectorySeparatorChar))));
+    }
+
+    private static ComponentStatus UnusableImport(string id, string version, string message)
+    {
+        return new ComponentStatus(id, version, null, null, IsUsable: false, message);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ComponentScanReport>> ScanAsync(
+        DatabaseMode databaseMode,
+        CancellationToken cancellationToken,
+        string? id = null)
+    {
+        var requirements = _manifest.Applicable(databaseMode == DatabaseMode.Managed);
+        if (!string.IsNullOrWhiteSpace(id))
+        {
+            requirements = requirements.Where(r => string.Equals(r.Id.Value, id, StringComparison.Ordinal)).ToList();
+        }
+
+        var reports = new List<ComponentScanReport>(requirements.Count);
+        foreach (var requirement in requirements)
+        {
+            var scan = await Scanner().ScanAsync(
+                requirement.Id.Value,
+                ComponentResolver.GetDetectRule(requirement),
+                requirement.Range,
+                RequiredMajor(requirement.Id),
+                rememberedDirectories: RememberedDirectoriesFor(requirement),
+                environment: null,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            reports.Add(ToPort(scan)!);
+        }
+
+        return reports;
+    }
+
+    /// <inheritdoc />
+    public async Task<ComponentPathProbe> ProbePathAsync(string id, string path, CancellationToken cancellationToken)
+    {
+        if (!ComponentId.TryParse(id, out var componentId))
+        {
+            throw new ArgumentException($"'{id}' is not a valid component id.", nameof(id));
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        var requirement = _manifest.Find(componentId)
+            ?? throw new ArgumentException($"This build does not declare the component '{id}'.", nameof(id));
+
+        var scan = await Scanner().ScanAsync(
+            requirement.Id.Value,
+            ComponentResolver.GetDetectRule(requirement),
+            requirement.Range,
+            RequiredMajor(requirement.Id),
+            customDirectory: path,
+            environment: null,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var usable = scan.Installations.FirstOrDefault(i => i.Fit == InstallationFit.Usable);
+        var port = ToPort(scan)!;
+        if (usable is not null)
+        {
+            return new ComponentPathProbe(
+                true,
+                usable.SemanticVersion?.ToString(),
+                $"Found {requirement.Id} {usable.SemanticVersion} at {usable.ExecutablePath}.",
+                port);
+        }
+
+        var reason = scan.Installations.Count > 0
+            ? scan.Summary
+            : Directory.Exists(path)
+                ? $"no {ComponentResolver.GetDetectRule(requirement)?.ExecutableName ?? requirement.Id.Value} executable was found there"
+                : "the folder does not exist";
+        return new ComponentPathProbe(false, null, $"Not usable: {reason}.", port);
+    }
+
+    /// <summary>
+    /// The remembered user-chosen folders for one requirement: the
+    /// directories the user picked in earlier sessions, which the scan
+    /// probes after the system locations.
+    /// </summary>
+    private IReadOnlyList<string>? RememberedDirectoriesFor(ComponentRequirement requirement)
+    {
+        if (_userPaths is null || !_userPaths.TryGetValue(requirement.Id.Value, out var path)
+            || string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        return [path];
     }
 
     /// <inheritdoc />
@@ -584,29 +855,174 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         return _store.CollectGarbage(referenced);
     }
 
-    private async Task<ComponentCatalog?> LoadCatalogAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Decides which catalog this run uses: the verified online refresh
+    /// when it is newer than the baseline and than anything this machine
+    /// ever accepted, otherwise the embedded baseline. The decision is
+    /// made once per service instance and logged either way.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the online check.</param>
+    /// <returns>The catalog to use, or null when neither source is usable.</returns>
+    private async Task<LoadedCatalog?> SelectCatalogAsync(CancellationToken cancellationToken)
     {
+        _catalogDecided = true;
+
+        var baseline = LoadBaseline();
+
         if (_policy.Offline == true)
         {
-            return null;
+            _logger?.LogInformation(
+                "Offline policy: using the embedded baseline catalog ({Description}).",
+                baseline?.Describe() ?? "none embedded");
+            return baseline;
         }
 
-        var document = await _catalogLoader(cancellationToken);
-        if (document is null)
+        var document = await LoadOnlineDocumentAsync(cancellationToken).ConfigureAwait(false);
+
+        if (document is not null)
         {
+            try
+            {
+                var online = SignedCatalog.Load(document.Document, document.Signature!, _catalogVerifier);
+
+                if (online.ExpiresUtc is { } expired && expired < DateTimeOffset.UtcNow)
+                {
+                    _logger?.LogWarning(
+                        "The online catalog expired on {Expiry:u}; keeping the baseline ({Description}).",
+                        expired,
+                        baseline?.Describe() ?? "none");
+                }
+                else
+                {
+                    var highestAccepted = CatalogSequenceState.Load(_store.Root);
+                    var floor = Math.Max(baseline?.Catalog.Sequence ?? 0, highestAccepted);
+                    if (online.Sequence < floor)
+                    {
+                        _logger?.LogWarning(
+                            "The online catalog (sequence {Sequence}) is not newer than what this machine already has " +
+                            "(floor {Floor}); an anti-rollback rule keeps the newer one. Using {Description}.",
+                            online.Sequence,
+                            floor,
+                            baseline?.Describe() ?? "the embedded baseline");
+                    }
+                    else
+                    {
+                        if (baseline is not null)
+                        {
+                            // The floor matters only when a baseline exists
+                            // (release builds): without one there is nothing
+                            // to protect, and a plan must never create the
+                            // component store directory just to persist state.
+                            CatalogSequenceState.Save(_store.Root, online.Sequence);
+                        }
+
+                        _loadedCatalog = new LoadedCatalog(online, Signed: true, Source: "online");
+                        _logger?.LogInformation(
+                            "Using the refreshed online catalog ({Description}); it replaces the baseline ({Baseline}).",
+                            _loadedCatalog.Describe(),
+                            baseline?.Describe() ?? "none");
+                        return _loadedCatalog;
+                    }
+                }
+            }
+            catch (InvalidCatalogException ex)
+            {
+                _logger?.LogWarning(
+                    "The online catalog was rejected ({Message}); using the baseline ({Description}).",
+                    ex.Message,
+                    baseline?.Describe() ?? "none embedded");
+            }
+        }
+        else
+        {
+            _logger?.LogInformation(
+                "The online catalog is unreachable; using the embedded baseline ({Description}).",
+                baseline?.Describe() ?? "none embedded");
+        }
+
+        _loadedCatalog = baseline;
+        return baseline;
+    }
+
+    private async Task<CatalogDocument?> LoadOnlineDocumentAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _catalogLoader(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException)
+        {
+            _logger?.LogWarning("The online catalog check failed: {Message}", ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Loads and verifies the embedded baseline catalog: signature
+    /// against the pinned trust root when present; the unsigned
+    /// development baseline only in Debug builds or under machine
+    /// policy. A baseline that fails verification is treated as absent
+    /// (and logged loudly), never silently trusted.
+    /// </summary>
+    /// <returns>The verified baseline, or null when the build carries none that this run may use.</returns>
+    private LoadedCatalog? LoadBaseline()
+    {
+        var document = _baselineProvider?.Invoke();
+        if (document is null || document.Document.Length == 0)
+        {
+            _logger?.LogInformation("This build embeds no baseline catalog; the online feed is the only source.");
             return null;
         }
 
         try
         {
-            return SignedCatalog.Load(document.Document, document.Signature, _catalogVerifier);
+            if (document.Signature is { Length: 64 } signature)
+            {
+                var catalog = SignedCatalog.Load(document.Document, signature, _catalogVerifier);
+                return new LoadedCatalog(catalog, Signed: true, Source: "baseline");
+            }
+
+            if (!_allowUnsignedBaseline)
+            {
+                _logger?.LogWarning(
+                    "The embedded baseline catalog is unsigned and this build does not accept unsigned catalogs; " +
+                    "it is treated as absent. The online feed is the only source.");
+                return null;
+            }
+
+            var unsigned = ComponentCatalog.Parse(System.Text.Encoding.UTF8.GetString(document.Document));
+            return new LoadedCatalog(unsigned, Signed: false, Source: "baseline (development)");
         }
         catch (InvalidCatalogException ex)
         {
-            _logger?.LogWarning("The component catalog was rejected: {Message}", ex.Message);
+            _logger?.LogWarning("The embedded baseline catalog was rejected: {Message}", ex.Message);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger?.LogWarning("The embedded baseline catalog could not be read: {Message}", ex.Message);
             return null;
         }
     }
+
+    /// <summary>
+    /// A short description of the catalog this run uses, for
+    /// <c>components scan</c> and diagnostics.
+    /// </summary>
+    /// <returns>The catalog description, or "none".</returns>
+    internal string DescribeCatalog()
+    {
+        return _loadedCatalog?.Describe()
+            ?? (_catalogDecided ? "none loaded" : "not yet needed");
+    }
+
+    private ComponentAcquirer Acquirer() =>
+        new(_store, new HttpDownloadTransport(_policy.ProxyUrl), _processRunner, _options with { MirrorOverride = _policy.ComponentMirrorUrl });
+
+    private ComponentResolver Resolver() =>
+        new(_store, new SystemComponentDetector(_processRunner, _pathCandidateExpander));
+
+    private ComponentScanner Scanner() => new(_processRunner, _pathCandidateExpander);
 
     private static ComponentStatus Unusable(ComponentRequirement requirement, string message)
     {
@@ -670,5 +1086,28 @@ public sealed class ComponentService : IComponentService, IComponentLocator
             ".gz" or ".tgz" => ArchiveType.TarGz,
             _ => ArchiveType.Raw,
         };
+    }
+
+    /// <summary>
+    /// Maps the component library's scan report to the application
+    /// port's shape, so the UI and CLI never depend on the library.
+    /// </summary>
+    internal static ComponentScanReport? ToPort(GameStudio.Components.Scanning.ScanReport? scan)
+    {
+        if (scan is null)
+        {
+            return null;
+        }
+
+        return new ComponentScanReport(
+            scan.Id,
+            scan.Probes.Select(p => new ComponentScanProbe(p.Kind, p.Location, p.Result, p.Detail)).ToList(),
+            scan.Installations.Select(i => new ComponentScanInstallation(
+                i.ExecutablePath,
+                i.SemanticVersion?.ToString(),
+                (ComponentScanFit)i.Fit,
+                i.Detail,
+                i.ArchitectureNote,
+                i.SourceKind)).ToList());
     }
 }

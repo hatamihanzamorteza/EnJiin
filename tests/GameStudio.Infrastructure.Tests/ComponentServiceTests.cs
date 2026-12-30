@@ -183,7 +183,7 @@ public class ComponentServiceTests : IDisposable
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
-        Assert.Contains("catalog", status.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("download list", status.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -257,7 +257,7 @@ public class ComponentServiceTests : IDisposable
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
-        Assert.Contains("catalog", status.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("download list", status.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -737,8 +737,12 @@ public class ComponentServiceTests : IDisposable
 
         var plan = Assert.Single(plans);
         Assert.Equal(ComponentPlanState.NotAvailable, plan.State);
-        Assert.Contains("could not be loaded", plan.Message, StringComparison.Ordinal);
-        Assert.Contains("imported offline", plan.Message, StringComparison.Ordinal);
+        // The old sentence "The component catalog could not be loaded or
+        // verified" is gone: the plan says plainly what is possible now.
+        Assert.DoesNotContain("catalog", plan.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("no download list", plan.Message, StringComparison.Ordinal);
+        Assert.Contains("import", plan.Message, StringComparison.Ordinal);
+        Assert.Contains("an existing installation", plan.Message, StringComparison.Ordinal);
     }
 
     /// <inheritdoc />

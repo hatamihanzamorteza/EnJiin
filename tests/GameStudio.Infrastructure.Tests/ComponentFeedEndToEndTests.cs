@@ -235,7 +235,7 @@ public class ComponentFeedEndToEndTests : IDisposable
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
-        Assert.Contains("catalog", status.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("download list", status.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -271,7 +271,9 @@ public class ComponentFeedEndToEndTests : IDisposable
 
         var status = Assert.Single(statuses);
         Assert.False(status.IsUsable);
-        Assert.Contains("catalog", status.Message, StringComparison.OrdinalIgnoreCase);
+        // A missing feed is quiet and recoverable: the plain-language
+        // message says what is possible instead of naming internals.
+        Assert.Contains("download list", status.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

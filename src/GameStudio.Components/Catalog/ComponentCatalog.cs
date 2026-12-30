@@ -12,7 +12,7 @@ namespace GameStudio.Components.Catalog;
 public sealed class ComponentCatalog
 {
     /// <summary>The current catalog schema version.</summary>
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -24,12 +24,47 @@ public sealed class ComponentCatalog
     /// <summary>Gets the catalog schema version.</summary>
     public int SchemaVersion { get; }
 
+    /// <summary>
+    /// Gets the sequence number: a monotonically increasing counter
+    /// that orders catalogs (higher is newer). Schema-1 documents carry
+    /// no sequence and count as 0, so they always lose a refresh
+    /// comparison against a sequenced catalog.
+    /// </summary>
+    public long Sequence { get; }
+
+    /// <summary>Gets the UTC moment the catalog was generated, when stated.</summary>
+    public DateTimeOffset? GeneratedUtc { get; }
+
+    /// <summary>
+    /// Gets the UTC moment after which an online catalog counts as
+    /// stale and must not replace a baseline; null means no expiry.
+    /// The embedded baseline never expires.
+    /// </summary>
+    public DateTimeOffset? ExpiresUtc { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether this is a development baseline:
+    /// built without the production signing key, accepted only in
+    /// Debug builds or through machine policy.
+    /// </summary>
+    public bool Development { get; }
+
     /// <summary>Gets the cataloged components.</summary>
     public IReadOnlyList<CatalogEntry> Entries { get; }
 
-    private ComponentCatalog(int schemaVersion, IReadOnlyList<CatalogEntry> entries)
+    private ComponentCatalog(
+        int schemaVersion,
+        long sequence,
+        DateTimeOffset? generatedUtc,
+        DateTimeOffset? expiresUtc,
+        bool development,
+        IReadOnlyList<CatalogEntry> entries)
     {
         SchemaVersion = schemaVersion;
+        Sequence = sequence;
+        GeneratedUtc = generatedUtc;
+        ExpiresUtc = expiresUtc;
+        Development = development;
         Entries = entries;
     }
 
@@ -68,7 +103,7 @@ public sealed class ComponentCatalog
             throw new InvalidCatalogException("The catalog is empty.");
         }
 
-        if (dto.SchemaVersion != CurrentSchemaVersion)
+        if (dto.SchemaVersion != CurrentSchemaVersion && dto.SchemaVersion != 1)
         {
             throw new InvalidCatalogException(
                 $"The catalog uses schema version {dto.SchemaVersion}; this build understands {CurrentSchemaVersion}.");
@@ -77,6 +112,11 @@ public sealed class ComponentCatalog
         if (dto.Components is null)
         {
             throw new InvalidCatalogException("The catalog has no components array.");
+        }
+
+        if (dto.Sequence is < 0)
+        {
+            throw new InvalidCatalogException("The catalog sequence must not be negative.");
         }
 
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
@@ -131,7 +171,13 @@ public sealed class ComponentCatalog
                 versions));
         }
 
-        return new ComponentCatalog(dto.SchemaVersion, entries);
+        return new ComponentCatalog(
+            dto.SchemaVersion,
+            dto.Sequence ?? 0,
+            dto.GeneratedUtc,
+            dto.ExpiresUtc,
+            dto.Development == true,
+            entries);
     }
 
     private static CatalogVersion ParseVersion(ComponentId id, ComponentVersion version, VersionDto dto)
@@ -219,7 +265,8 @@ public sealed class ComponentCatalog
                     rule.ExecutableName!,
                     rule.PathCandidates ?? [],
                     rule.VersionArguments,
-                    rule.VersionPattern);
+                    rule.VersionPattern,
+                    rule.EnvironmentVariables);
 
                 if (regex.CompileVersionRegex() is null)
                 {
@@ -259,6 +306,14 @@ public sealed class ComponentCatalog
     private sealed class CatalogDto
     {
         public int SchemaVersion { get; set; }
+
+        public long? Sequence { get; set; }
+
+        public DateTimeOffset? GeneratedUtc { get; set; }
+
+        public DateTimeOffset? ExpiresUtc { get; set; }
+
+        public bool? Development { get; set; }
 
         public List<ComponentDto>? Components { get; set; }
     }
@@ -313,6 +368,8 @@ public sealed class ComponentCatalog
         public List<string>? VersionArguments { get; set; }
 
         public string? VersionPattern { get; set; }
+
+        public List<string>? EnvironmentVariables { get; set; }
     }
 
     private sealed class HealthCheckDto
