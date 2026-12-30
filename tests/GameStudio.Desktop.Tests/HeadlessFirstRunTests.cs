@@ -302,6 +302,44 @@ public sealed class HeadlessFirstRunTests : IDisposable
         {
             return 0;
         }
+
+        public string DescribeCatalog()
+        {
+            return "baseline (sequence 1, signed: True)";
+        }
+
+        public Task<IReadOnlyList<ComponentScanReport>> ScanAsync(
+            DatabaseMode databaseMode,
+            CancellationToken cancellationToken,
+            string? id = null)
+        {
+            return Task.FromResult<IReadOnlyList<ComponentScanReport>>([]);
+        }
+
+        public Task<ComponentPathProbe> ProbePathAsync(string id, string path, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(new ComponentPathProbe(false, null, $"No component found at '{path}'.", ComponentScanReport.Empty(id)));
+        }
+
+        public Task<ComponentStatus> ImportFromUrlAsync(
+            string id,
+            string version,
+            string url,
+            string sha256,
+            string entryPoint,
+            CancellationToken cancellationToken)
+        {
+            return Task.FromResult(new ComponentStatus(id, version, ComponentOrigin.Managed, null, true, "Imported."));
+        }
+
+        public Task<ComponentStatus> DownloadToAsync(
+            string id,
+            string targetFolder,
+            CancellationToken cancellationToken,
+            IProgress<ComponentDownloadProgress>? progress = null)
+        {
+            return Task.FromResult(new ComponentStatus(id, "17.5.0", ComponentOrigin.External, targetFolder, true, $"Downloaded into {targetFolder}."));
+        }
     }
 
     private sealed class FakeProvisioner : IFirstRunProvisioner

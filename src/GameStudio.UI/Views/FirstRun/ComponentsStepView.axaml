@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:GameStudio.Application;assembly=GameStudio.Application"
              xmlns:vm="clr-namespace:GameStudio.UI.ViewModels.FirstRun"
              x:Class="GameStudio.UI.Views.FirstRun.ComponentsStepView"
              x:DataType="vm:ComponentsStepViewModel">
@@ -7,8 +8,14 @@
 
     <TextBlock Text="What this build needs"
                Classes="sectionHeader" />
-    <TextBlock Text="Everything already on this machine is found and reused - nothing is downloaded twice. A download only starts after you tick its checkbox and finish this wizard."
+    <TextBlock Text="Everything already on this machine is found and reused - nothing is downloaded twice. For each requirement below you can use what was found, point at a location, download a copy, or import a file. A download only starts after you tick its checkbox and finish this wizard."
                TextWrapping="Wrap" />
+
+    <TextBlock Text="{Binding DownloadSourceNote}"
+               TextWrapping="Wrap"
+               Classes="hintText"
+               IsVisible="{Binding DownloadSourceNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+               AutomationProperties.Name="Download source note" />
 
     <TextBlock Text="{Binding ErrorContext}"
                TextWrapping="Wrap"
@@ -44,11 +51,89 @@
                          TextWrapping="Wrap"
                          Classes="dimText" />
 
+              <!-- What the machine scan found: one line of summary, every
+                   installation with its fit, and a one-click Use this. -->
+              <StackPanel Spacing="6" IsVisible="{Binding HasScan}">
+                <TextBlock Text="{Binding ScanSummary}"
+                           TextWrapping="Wrap"
+                           FontWeight="SemiBold"
+                           AutomationProperties.Name="Machine scan summary" />
+
+                <ItemsControl ItemsSource="{Binding FoundInstallations}"
+                              AutomationProperties.Name="Found installations">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="app:ComponentScanInstallation">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,2,0,0">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                          <TextBlock Text="{Binding Display}"
+                                     TextWrapping="Wrap"
+                                     AutomationProperties.Name="Found installation" />
+                          <TextBlock Text="{Binding FitLabel}"
+                                     Classes="dimText"
+                                     AutomationProperties.Name="Found installation fit" />
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Content="Use this"
+                                Classes="primary"
+                                VerticalAlignment="Center"
+                                Command="{Binding $parent[ItemsControl].((vm:ComponentPlanRow)DataContext).UseFoundCommand}"
+                                CommandParameter="{Binding}"
+                                IsEnabled="{Binding IsUsable}"
+                                AutomationProperties.Name="Use this found installation" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Expander IsExpanded="{Binding IsScanExpanded, Mode=TwoWay}"
+                          AutomationProperties.Name="{Binding ScanHeader}">
+                  <Expander.Header>
+                    <TextBlock Text="{Binding ScanHeader}" />
+                  </Expander.Header>
+                  <ItemsControl ItemsSource="{Binding Probes}"
+                                Margin="0,4,0,0"
+                                AutomationProperties.Name="Scan probe list">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="app:ComponentScanProbe">
+                        <TextBlock Text="{Binding Display}"
+                                   TextWrapping="Wrap"
+                                   Classes="hintText" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Expander>
+              </StackPanel>
+
+              <!-- The download offer: consent, the folder it unpacks into,
+                   the free space there. -->
               <CheckBox IsChecked="{Binding DownloadConsented}"
                         Content="{Binding DownloadLabel}"
                         IsVisible="{Binding CanDownload}"
-                        AutomationProperties.Name="Consent to the download of this component" />
+                        AutomationProperties.Name="{Binding DownloadAutomationName}" />
 
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding CanDownload}">
+                <TextBlock Grid.Column="0"
+                           Text="{Binding DownloadFolder}"
+                           TextTrimming="CharacterEllipsis"
+                           Classes="dimText"
+                           VerticalAlignment="Center"
+                           AutomationProperties.Name="Download folder" />
+                <Button Grid.Column="1"
+                        Content="Choose folder..."
+                        Classes="secondary"
+                        Command="{Binding $parent[UserControl].((vm:ComponentsStepViewModel)DataContext).ChooseDownloadFolderCommand}"
+                        CommandParameter="{Binding}"
+                        AutomationProperties.Name="Choose the download folder of this component" />
+              </Grid>
+
+              <TextBlock Text="{Binding DownloadFolderNote}"
+                         TextWrapping="Wrap"
+                         Classes="hintText"
+                         IsVisible="{Binding DownloadFolderNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                         AutomationProperties.Name="Download folder note" />
+
+              <!-- Point at an existing installation: picked or typed,
+                   validated live. -->
               <Button Content="Use an existing installation..."
                       Classes="secondary"
                       HorizontalAlignment="Left"
@@ -57,10 +142,31 @@
                       CommandParameter="{Binding}"
                       AutomationProperties.Name="Point at an existing installation of this component" />
 
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding RequiresChoice}">
+                <TextBox Grid.Column="0"
+                         Text="{Binding UserDirectory}"
+                         PlaceholderText="...or type the folder that contains its binaries"
+                         AutomationProperties.Name="Existing installation folder" />
+                <Button Grid.Column="1"
+                        Content="Check"
+                        Classes="flat"
+                        IsEnabled="{Binding UserDirectory, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                        Command="{Binding $parent[UserControl].((vm:ComponentsStepViewModel)DataContext).RecheckDirectoryCommand}"
+                        CommandParameter="{Binding}"
+                        AutomationProperties.Name="Check the typed folder now" />
+              </Grid>
+
+              <TextBlock Text="{Binding UserDirectoryVerdict}"
+                         TextWrapping="Wrap"
+                         Classes="hintText"
+                         IsVisible="{Binding UserDirectoryVerdict, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                         AutomationProperties.Name="Typed folder verdict" />
+
               <TextBlock Text="{Binding ChoiceSummary}"
                          TextWrapping="Wrap"
                          Classes="hintText" />
 
+              <!-- The offline bundle import. -->
               <Button Content="Import an offline bundle..."
                       Classes="flat"
                       HorizontalAlignment="Left"
@@ -99,6 +205,46 @@
                         Command="{Binding $parent[UserControl].((vm:ComponentsStepViewModel)DataContext).ConfirmImportCommand}"
                         CommandParameter="{Binding}"
                         AutomationProperties.Name="Import the offline bundle" />
+              </StackPanel>
+
+              <!-- Advanced: a specific address and its SHA-256. -->
+              <Button Content="Advanced: download from an address..."
+                      Classes="flat"
+                      HorizontalAlignment="Left"
+                      IsVisible="{Binding !IsAdvancedOpen}"
+                      Command="{Binding $parent[UserControl].((vm:ComponentsStepViewModel)DataContext).ToggleAdvancedCommand}"
+                      CommandParameter="{Binding}"
+                      AutomationProperties.Name="Open the advanced download form of this component" />
+
+              <StackPanel Spacing="8" IsVisible="{Binding IsAdvancedOpen}">
+                <TextBlock Text="{Binding AdvancedWarning}"
+                           TextWrapping="Wrap"
+                           Classes="dimText" />
+                <TextBox Text="{Binding AdvancedUrl}"
+                         PlaceholderText="The download address (https://...)"
+                         AutomationProperties.Name="Advanced download address" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                  <TextBox Grid.Column="0"
+                           Text="{Binding AdvancedSha256}"
+                           PlaceholderText="Its SHA-256 (64 characters)"
+                           AutomationProperties.Name="Advanced download SHA-256" />
+                  <TextBox Grid.Column="1"
+                           Text="{Binding AdvancedVersion}"
+                           PlaceholderText="Version, e.g. 17.5.0"
+                           AutomationProperties.Name="Advanced download version" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox Grid.Column="0"
+                           Text="{Binding AdvancedEntryPoint}"
+                           PlaceholderText="Entry point (blank = postgres)"
+                           AutomationProperties.Name="Advanced download entry point" />
+                  <Button Grid.Column="1"
+                          Content="Download and verify"
+                          Classes="primary"
+                          Command="{Binding $parent[UserControl].((vm:ComponentsStepViewModel)DataContext).ConfirmAdvancedCommand}"
+                          CommandParameter="{Binding}"
+                          AutomationProperties.Name="Download and verify from the advanced address" />
+                </Grid>
               </StackPanel>
 
             </StackPanel>

@@ -80,7 +80,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
-    needs: prepare
+    needs: [prepare, catalog]
     steps:
       - name: Checkout (full history for MinVer)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,6 +93,12 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Restore the signed catalog into catalog/generated
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightly-catalog
+          path: catalog/generated
+
       - name: Restore
         run: dotnet restore EnJiin.slnx
 
@@ -104,11 +110,16 @@ jobs:
           dotnet test EnJiin.slnx -c Release --no-build
           --logger "console;verbosity=normal"
 
-  pack-windows:
-    name: pack windows (nightly)
-    runs-on: windows-latest
+  # The baseline catalog every nightly embeds (ADR 0020): the same
+  # shared script, the same flags as ci and release, but the nightly
+  # channel always requires the signing key - a nightly without a
+  # signed, embedded catalog is exactly the build that showed "the
+  # catalog could not be loaded" and can never ship again.
+  catalog:
+    name: build and sign the component catalog
+    runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: [prepare, test-gate]
+    needs: [prepare]
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -122,6 +133,49 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Build and sign the catalog
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+        run: |
+          chmod +x scripts/release/build-catalog.sh
+          scripts/release/build-catalog.sh \
+            --output-dir catalog/generated \
+            --mirror-base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/component-catalog" \
+            --require-signing
+
+      - name: Upload the catalog
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-catalog
+          path: catalog/generated/*
+          if-no-files-found: error
+          retention-days: 3
+
+  pack-windows:
+    name: pack windows (nightly)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    needs: [prepare, test-gate, catalog]
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore the signed catalog into catalog/generated
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightly-catalog
+          path: catalog/generated
 
       - name: Restore tools (vpk 1.2.161)
         run: dotnet tool restore
@@ -179,7 +233,7 @@ jobs:
     name: pack linux (nightly)
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: [prepare, test-gate]
+    needs: [prepare, test-gate, catalog]
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -193,6 +247,12 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Restore the signed catalog into catalog/generated
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightly-catalog
+          path: catalog/generated
 
       - name: Restore tools (vpk 1.2.161)
         run: dotnet tool restore
@@ -240,7 +300,7 @@ jobs:
     name: pack macos (nightly)
     runs-on: macos-latest
     timeout-minutes: 45
-    needs: [prepare, test-gate]
+    needs: [prepare, test-gate, catalog]
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -254,6 +314,12 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Restore the signed catalog into catalog/generated
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightly-catalog
+          path: catalog/generated
 
       - name: Restore tools (vpk 1.2.161)
         run: dotnet tool restore

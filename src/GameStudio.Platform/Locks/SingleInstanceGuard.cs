@@ -131,12 +131,19 @@ public sealed class SingleInstanceGuard : IDisposable
                 return false;
             }
 
+            // The file existed, so an activation was requested; the
+            // delete is best-effort - on Windows, a second consumer
+            // deleting the same instant throws access denied, and the
+            // signal is still consumed.
             File.Delete(path);
             return true;
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return false;
+            // The delete raced another consumer: when the file is gone
+            // the wake-up stands; when it remains, the next poll
+            // retries it.
+            return !File.Exists(Path.Combine(lockDirectory, "show-window"));
         }
     }
 

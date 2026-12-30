@@ -101,6 +101,7 @@ public sealed class ComponentAcquirer
 {
     private const string PartFileName = "download.part";
     private const string LockFolderName = ".locks";
+    private const string StagingFolderName = ".enjiin-download";
 
     private static readonly Random Jitter = Random.Shared;
 
@@ -180,6 +181,108 @@ public sealed class ComponentAcquirer
         }
 
         return CompleteInstall(id, version, artefact, partPath, ComponentSource.Acquired, cancellationToken);
+    }
+
+    /// <summary>
+    /// Downloads the same verified archive, but unpacks it into a folder
+    /// the user chose instead of the managed store: the entry point must
+    /// not exist there yet, nothing is registered in the store, and the
+    /// only files EnJiin ever writes into that folder are this one
+    /// download and the staging directory it cleans up afterwards. The
+    /// install lock is the same one a store install takes, so the two
+    /// paths can never race.
+    /// </summary>
+    /// <param name="id">The component identifier.</param>
+    /// <param name="version">The exact version to install.</param>
+    /// <param name="artefact">The platform artefact to download.</param>
+    /// <param name="targetDirectory">The user-chosen folder the archive is unpacked into.</param>
+    /// <param name="cancellationToken">Cancels the whole install.</param>
+    /// <param name="progress">Receives the bytes received so far while the download runs; null for silent installs.</param>
+    /// <returns>The install outcome, with <see cref="InstallResult.InstallPath"/> set to the target folder on success.</returns>
+    public async Task<InstallResult> InstallToDirectoryAsync(
+        ComponentId id,
+        ComponentVersion version,
+        CatalogArtefact artefact,
+        string targetDirectory,
+        CancellationToken cancellationToken,
+        IProgress<long>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(artefact);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetDirectory);
+
+        var entryPointRelative = artefact.EntryPoint.Replace('/', Path.DirectorySeparatorChar);
+        if (File.Exists(Path.Combine(targetDirectory, entryPointRelative)))
+        {
+            return new InstallResult(InstallOutcome.AlreadyInstalled, targetDirectory, null);
+        }
+
+        // The store root always exists and is machine-local, so the lock
+        // namespace lives there even though the payload lands elsewhere.
+        var lockDirectory = Path.Combine(_store.Root, LockFolderName);
+        using var installLock = CrossProcessLock.TryAcquire(lockDirectory, $"install-{id.Value}");
+        if (installLock is null)
+        {
+            return InstallResult.Failure(
+                InstallOutcome.LockBusy,
+                $"Another process is installing '{id}' right now.");
+        }
+
+        Directory.CreateDirectory(targetDirectory);
+
+        if (!DiskSpace.HasFreeSpace(targetDirectory, artefact.Size * 2))
+        {
+            return InstallResult.Failure(
+                InstallOutcome.InsufficientDisk,
+                $"The volume needs at least {artefact.Size * 2 / 1_000_000} MB free for '{id}' {version}.");
+        }
+
+        var stagingDirectory = Path.Combine(targetDirectory, StagingFolderName);
+        try
+        {
+            Directory.CreateDirectory(stagingDirectory);
+            var partPath = Path.Combine(stagingDirectory, PartFileName);
+
+            var download = await DownloadWithFailoverAndHashResultAsync(artefact, partPath, cancellationToken, progress);
+            if (download.Outcome != InstallOutcome.Installed)
+            {
+                return download;
+            }
+
+            try
+            {
+                if (artefact.ArchiveType == ArchiveType.Raw)
+                {
+                    var destination = Path.Combine(targetDirectory, entryPointRelative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                    File.Move(partPath, destination);
+                }
+                else
+                {
+                    ArchiveExtractor.Extract(partPath, artefact.ArchiveType, targetDirectory);
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                return InstallResult.Failure(InstallOutcome.ExtractionFailed, ex.Message);
+            }
+
+            var entryPointPath = Path.Combine(targetDirectory, entryPointRelative);
+            if (!File.Exists(entryPointPath) && !Directory.Exists(entryPointPath))
+            {
+                return InstallResult.Failure(
+                    InstallOutcome.ExtractionFailed,
+                    $"'{artefact.EntryPoint}' does not exist inside the downloaded '{id}' archive.");
+            }
+
+            return InstallResult.Success(targetDirectory);
+        }
+        finally
+        {
+            // The staging tree - the part file and anything the extractor
+            // could not finish - is the only residue, and it never
+            // survives this method.
+            TryDeleteDirectory(stagingDirectory);
+        }
     }
 
     /// <summary>
@@ -615,6 +718,28 @@ public sealed class ComponentAcquirer
         using var hasher = SHA256.Create();
         var hash = await hasher.ComputeHashAsync(stream, cancellationToken);
         return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Deletes a directory tree, ignoring the failures a read-only or
+    /// already-removed file would raise: staging cleanup is best effort,
+    /// never a reason to fail an otherwise finished install.
+    /// </summary>
+    /// <param name="directory">The directory to remove.</param>
+    private static void TryDeleteDirectory(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A locked file inside staging keeps the folder; the next
+            // attempt cleans it before starting.
+        }
     }
 
     private static void CopyTree(string source, string destination)

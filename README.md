@@ -53,9 +53,39 @@ overrides the install directory). Linux (AppImage) and macOS packages
 are built and published but labelled **experimental** until verified on
 real hardware.
 
+### How the first run handles PostgreSQL
+
+Every build carries a verified, signed list of the packages it can
+download (the baseline catalog), so **a download is offered whenever
+the machine has internet access** - it never depends on a GitHub
+release being marked "latest" or on any website being reachable. On
+first run the wizard's Components step (step 3 of 5) searches the
+machine for an existing PostgreSQL the way an administrator would:
+the registry, the `PGBIN`/`PGHOME`/`PGROOT` variables, the standard
+Program Files and per-user folders, scoop/Chocolatey/winget locations,
+other drives and the `PATH` - and shows every location it looked at
+("Where I looked") plus every installation it found, with its version
+and whether it fits (usable, too old, too new, wrong architecture). For
+each requirement you can, in order: use what was found (one click),
+point at a folder yourself (typed or picked, validated live while you
+type), download a copy into a folder you choose (the exact size and
+the free space are shown, nothing downloads before you tick the
+checkbox), import an offline bundle, or - advanced - download from a
+specific address with its SHA-256, verified before anything is
+extracted. EnJiin never modifies an installation it did not create.
+
+The same report is available from the command line on any PC:
+
+```
+EnJiin components scan [postgresql]
+```
+
+prints every searched location, every found installation with its fit,
+and which catalog the build would use - the output to attach to a bug
+report when a machine finds something unexpected.
+
 On first run EnJiin provisions a private PostgreSQL cluster under its
-own data directory (an existing PostgreSQL installation is detected and
-reused for its binaries). The app updates itself from the repository's
+own data directory. The app updates itself from the repository's
 releases; data and downloaded components survive every update. Full
 details: [docs/deployment.md](docs/deployment.md). Command line:
 `EnJiin diagnose`, `EnJiin components list`. The eight-step install
@@ -63,7 +93,7 @@ check a human can run in two minutes:
 [docs/qa/install-check.md](docs/qa/install-check.md).
 
 > No release with installers has been published yet (Phase 2); until
-> the owner completes the release runbook the releases page carries
+> the release runbook is completed the releases page carries
 > source tags only.
 
 ## Develop

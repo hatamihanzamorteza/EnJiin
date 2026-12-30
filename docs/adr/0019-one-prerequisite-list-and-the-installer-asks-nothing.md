@@ -22,10 +22,10 @@ Two defects shipped in `nightly-0.1.1-nightly.6` besides the crash:
 2. **Installer behavior nobody had written down.** The Velopack
    `Setup.exe` is a one-click installer by design: no questions,
    per-user install to `%LocalAppData%\EnJiin`, Desktop and Start
-   Menu shortcuts, then the app launches. The owner expected the
-   questions (download consent, locations) at install time; they are
-   the first-run wizard's questions, and they never appeared because
-   the app crashed first.
+   Menu shortcuts, then the app launches. The questions a user
+   expects at install time (download consent, locations) are
+   the first-run wizard's questions; they had never appeared
+   because the app crashed first.
 
 ## Decision
 
@@ -56,7 +56,7 @@ request and before every nightly/release publish.
 - *Bundling the prerequisites into the self-contained package too*:
   ADR 0008 keeps the self-contained variant prerequisite-free on
   principle; changing that is a separate decision with its own
-  clean-machine proof. Flagged below for the owner.
+  clean-machine proof, recorded here as an open option.
 - *A shared YAML anchor between the workflows*: still two files
   holding the same string; the script switch removes the string
   entirely.

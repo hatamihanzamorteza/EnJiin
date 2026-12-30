@@ -1,0 +1,90 @@
+name: catalog-health
+
+# Vendor health (ADR 0020): verifies that every artifact URL the
+# catalog lists - the vendor's own and every mirror - still answers
+# with the exact size the catalog recorded. Runs weekly on the
+# published catalog, and inside the release dry run against the
+# freshly built one, so a vendor URL that quietly disappears is
+# caught before a channel ships a catalog that promises it.
+
+on:
+  schedule:
+    - cron: '37 3 * * 1'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      catalog-artifact:
+        description: 'An uploaded artifact containing the catalog to check; empty checks the published stable URL'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  vendor-health:
+    name: every catalog URL answers with the catalogued size
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch the catalog to check
+        run: |
+          set -euo pipefail
+          mkdir -p health
+          if [ -n "${{ inputs.catalog-artifact }}" ]; then
+            echo "checking the freshly built catalog from the pipeline"
+          else
+            echo "checking the published catalog at the stable URL"
+            curl --fail --silent --show-error --location \
+              --output health/component-catalog.json \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/download/component-catalog/component-catalog.json"
+          fi
+
+      - name: Download the built catalog artifact
+        if: ${{ inputs.catalog-artifact != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.catalog-artifact }}
+          path: health
+
+      - name: Check every vendor URL and mirror
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, json, sys, urllib.request
+
+          candidates = glob.glob('health/component-catalog.json') or glob.glob('health/**/component-catalog.json', recursive=True)
+          if not candidates:
+              print('::error::no component-catalog.json to check')
+              sys.exit(1)
+
+          catalog = json.load(open(candidates[0]))
+          problems = []
+          checked = 0
+
+          for component in catalog['components']:
+              for version in component['versions']:
+                  for artefact in version['artefacts']:
+                      for url in [artefact['url'], *artefact.get('mirrors', [])]:
+                          checked += 1
+                          request = urllib.request.Request(url, method='HEAD')
+                          try:
+                              with urllib.request.urlopen(request, timeout=60) as response:
+                                  size = response.headers.get('Content-Length')
+                                  if size is not None and int(size) != artefact['size']:
+                                      problems.append(f"{url}: answers with {size} bytes, the catalog says {artefact['size']}")
+                          except Exception as error:
+                              problems.append(f"{url} does not answer: {error}")
+
+          for problem in problems:
+              print('::error::' + problem)
+          if problems:
+              print(f"{len(problems)} of {checked} URL(s) failed the health check")
+              sys.exit(1)
+          print(f"Vendor health: {checked} URL(s) across the catalog answer with the catalogued size.")
+          PY

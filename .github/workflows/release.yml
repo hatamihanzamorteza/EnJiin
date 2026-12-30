@@ -88,6 +88,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
+    needs: [prepare, catalog]
 
     steps:
       - name: Checkout (full history for MinVer)
@@ -100,6 +101,12 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Restore the catalog into catalog/generated
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-catalog
+          path: catalog/generated
 
       - name: Restore
         run: dotnet restore EnJiin.slnx
@@ -157,7 +164,7 @@ jobs:
     name: pack windows
     runs-on: windows-latest
     timeout-minutes: 45
-    needs: [prepare, test-gate, gates]
+    needs: [prepare, test-gate, gates, catalog]
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       CHANNEL_SUFFIX: ${{ needs.prepare.outputs.channel-suffix }}
@@ -172,6 +179,12 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Restore the catalog into catalog/generated
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-catalog
+          path: catalog/generated
 
       - name: Restore tools (vpk 1.2.161, CycloneDX)
         run: dotnet tool restore
@@ -314,7 +327,7 @@ jobs:
     name: pack linux
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: [prepare, test-gate, gates]
+    needs: [prepare, test-gate, gates, catalog]
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       CHANNEL_SUFFIX: ${{ needs.prepare.outputs.channel-suffix }}
@@ -329,6 +342,12 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Restore the catalog into catalog/generated
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-catalog
+          path: catalog/generated
 
       - name: Restore tools (vpk 1.2.161)
         run: dotnet tool restore
@@ -422,7 +441,7 @@ jobs:
             rid: osx-x64
             channel: osx
             runner: macos-26-intel
-    needs: [prepare, test-gate, gates]
+    needs: [prepare, test-gate, gates, catalog]
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       CHANNEL_SUFFIX: ${{ needs.prepare.outputs.channel-suffix }}
@@ -437,6 +456,12 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Restore the catalog into catalog/generated
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-catalog
+          path: catalog/generated
 
       - name: Restore tools (vpk 1.2.161)
         run: dotnet tool restore
@@ -513,58 +538,46 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Build the catalog (download, hash, verify entry points)
-        run: >
-          dotnet run --project tools/GameStudio.CatalogBuilder --
-          --sources tools/GameStudio.CatalogBuilder/catalog-sources.json
-          --manifest src/GameStudio.Desktop/components.manifest.json
-          --output catalog/component-catalog.json
-          --cache .catalog-cache
-
-      - name: Sign the catalog (release) / sign if possible (dry run)
+      - name: Build and sign the catalog (shared script, shared flags)
+        # The same scripts/release/build-catalog.sh ci and nightly run,
+        # so every channel embeds an identically built catalog. A
+        # release always requires the signing key; a dry run signs when
+        # the key is configured and reports otherwise.
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "${{ secrets.CATALOG_SIGNING_KEY }}" ]; then
-            if [ "$DRY_RUN" == "true" ]; then
-              echo "::notice::Dry run: no CATALOG_SIGNING_KEY secret configured; the catalog is built but unsigned."
-              exit 0
-            fi
-            echo "::error::A release requires the CATALOG_SIGNING_KEY repository secret. See docs/release-runbook.md."
-            exit 1
+          chmod +x scripts/release/build-catalog.sh
+          if [ "$DRY_RUN" == "true" ]; then
+            scripts/release/build-catalog.sh \
+              --output-dir catalog/generated \
+              --mirror-base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/component-catalog"
+          else
+            scripts/release/build-catalog.sh \
+              --output-dir catalog/generated \
+              --mirror-base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/component-catalog" \
+              --require-signing
           fi
-          printf '%s' "${{ secrets.CATALOG_SIGNING_KEY }}" > signing-key.txt
-          dotnet run --project tools/GameStudio.CatalogSigner -- \
-            sign catalog/component-catalog.json catalog/component-catalog.json.sig --key signing-key.txt
-          rm -f signing-key.txt
-
-      - name: Fail on unverified catalog entries
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json, sys
-          catalog = json.load(open('catalog/component-catalog.json'))
-          problems = []
-          for component in catalog['components']:
-              for version in component['versions']:
-                  for artefact in version['artefacts']:
-                      for field in ('url', 'sha256', 'size', 'entryPoint', 'runtimeId', 'archiveType'):
-                          if not artefact.get(field):
-                              problems.append(f"{component['id']} {artefact.get('runtimeId')}: missing {field}")
-                      if len(artefact.get('sha256', '')) != 64:
-                          problems.append(f"{component['id']} {artefact.get('runtimeId')}: sha256 is not 64 hex chars")
-          if problems:
-              print('::error::' + '; '.join(problems))
-              sys.exit(1)
-          print(f"Catalog verified: {sum(len(v['artefacts']) for c in catalog['components'] for v in c['versions'])} artefact(s).")
-          PY
 
       - name: Upload catalog
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-catalog
-          path: catalog/*
+          path: catalog/generated/*
           if-no-files-found: error
           retention-days: 3
+
+  # Vendor health beside the dry run (ADR 0020): every URL the freshly
+  # built catalog lists must answer with the catalogued size. A real
+  # release proves this stronger still - its catalog job downloads and
+  # hash-verifies every archive.
+  catalog-health:
+    name: vendor health (dry run)
+    needs: [prepare, catalog]
+    if: ${{ needs.prepare.outputs.dry-run == 'true' }}
+    uses: ./.github/workflows/catalog-health.yml
+    with:
+      catalog-artifact: release-catalog
 
   # The packaged-GUI proof: no release - not even a dry run - is
   # complete until the real packed installer has been installed and

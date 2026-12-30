@@ -139,7 +139,10 @@ public sealed class MajorBindingTests : IDisposable
         Assert.Null(resolution.Component);
         Assert.NotNull(resolution.Report);
         Assert.Contains("Only major 17 is acceptable", resolution.Report, StringComparison.Ordinal);
-        Assert.Contains("18.7.0 outside the required range", resolution.Report, StringComparison.Ordinal);
+        // The found 18.7.0 is reported with the data-safety reason, not a
+        // range complaint: the major pin outranks range fit.
+        Assert.Contains("the local data directory belongs to major 17", resolution.Report, StringComparison.Ordinal);
+        Assert.Contains("1 postgresql installation(s), none usable", resolution.Report, StringComparison.Ordinal);
     }
 
     [Fact]

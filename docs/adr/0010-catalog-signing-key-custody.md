@@ -12,8 +12,8 @@ all-zero placeholder - the documented fail-closed state in which no
 catalog is trusted and no component downloads happen. The release
 workflow refuses a real release while the placeholder is in place.
 
-The owner asked for the key to be handled as part of the release
-preparation, including storage of the private key.
+The signing key had to be handled as part of the release preparation,
+including storage of the private key.
 
 ## Decision
 
@@ -33,10 +33,10 @@ preparation, including storage of the private key.
 
 ## Alternatives
 
-- The owner generating and storing the key offline: still possible and
+- Generating and storing the key fully offline: still possible and
   honoured - rotation below. Chosen against for now because the
-  release pipeline needs the secret either way, and the owner asked
-  for this to be handled.
+  release pipeline needs the secret either way, and a pipeline-held
+  key is what the release cadence requires.
 - A hardware token / KMS-bound key: out of scale for this product;
   revisit if the catalog feed becomes high-traffic.
 
@@ -66,17 +66,18 @@ as the repository secret - no backup anywhere, so one lost repository
 secret would mean the catalog can never be signed again. The decision
 is amended:
 
-- **Recommended before the first public release**: the owner rotates to
-  an owner-held, backed-up key with
+- **Recommended before the first public release**: rotate to a
+  backed-up, offline-held key with
   `scripts/release/rotate-catalog-key.sh` (or the `.ps1` twin). The
   ceremony generates a fresh pair, proves it with a sign-and-verify
-  self test, writes the private half to an owner-only file in a
-  folder the owner chooses (never printed, never committed), sets the
+  self test, writes the private half to a user-only file in a
+  folder of the operator's choosing (never printed, never committed), sets the
   repository secret through the authenticated `gh` CLI (or prints the
   exact manual steps), and updates
-  `ProductInfo.CatalogPublicKey` in the working tree for the owner to
+  `ProductInfo.CatalogPublicKey` in the working tree for the
+  maintainers to
   commit through a pull request.
-- **The owner stores an encrypted backup of the private key file** (a
+- **Keep an encrypted backup of the private key file** (a
   password manager is ideal). Without a backup, a lost machine means
   the feed can never be rotated again.
 - The rotation procedure above (the simple no-tooling path) remains

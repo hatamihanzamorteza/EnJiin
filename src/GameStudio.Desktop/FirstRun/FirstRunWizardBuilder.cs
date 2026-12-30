@@ -65,7 +65,8 @@ public static class FirstRunWizardBuilder
                 componentsRoot => ComponentServiceBuilder.Build(componentsRoot, settings, policy, storage.StateRoot),
                 picker,
                 storage.ComponentsRoot,
-                new ComponentPrerequisiteChecker()),
+                new ComponentPrerequisiteChecker(),
+                new StorageSpaceInfo()),
             new DatabaseStepViewModel(tester, LoadExistingSecret),
             new ProvisioningStepViewModel(provisioner))
         {

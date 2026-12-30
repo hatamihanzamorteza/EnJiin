@@ -287,7 +287,7 @@ public static class HeadlessWindowsTests
         return root;
     }
 
-    private static FirstRunWizardViewModel BuildWizardViewModel(string stateRoot)
+    internal static FirstRunWizardViewModel BuildWizardViewModel(string stateRoot)
     {
         var context = new StartupContext
         {

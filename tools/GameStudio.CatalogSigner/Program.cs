@@ -131,7 +131,7 @@ public static class Program
         }
 
         // The public key arrives either as 64 hex characters or as a
-        // file holding them (the owner's public half, or a key file).
+        // file holding them (the public half of the pair, or a key file).
         string publicHex;
         if (publicValue.Length == 64 && publicValue.All(Uri.IsHexDigit))
         {

@@ -315,7 +315,6 @@ public sealed partial class FirstRunWizardViewModel : ViewModelBase
     private async Task<FirstRunChoices> PersistChoicesAsync()
     {
         Components.DatabaseMode = Database.SelectedMode;
-        var postgresDirectory = Components.ChosenDirectories.GetValueOrDefault("postgresql", string.Empty);
         var updated = _currentSettings with
         {
             DatabaseMode = Database.SelectedMode,
@@ -326,19 +325,36 @@ public sealed partial class FirstRunWizardViewModel : ViewModelBase
 
         var settingsService = _settingsFactory(_storage.StateRoot);
         var secretStore = _secretStoreFactory(_storage.StateRoot);
+
+        // The chosen directories carry every row (blank = no choice), and
+        // a download pointed at the user's own folder records that folder
+        // as the component's location: the download during provisioning
+        // unpacks it there, and later launches find it as a remembered
+        // location.
+        var chosenDirectories = new Dictionary<string, string>(Components.ChosenDirectories, StringComparer.Ordinal);
+        foreach (var (id, folder) in Components.DownloadFolders)
+        {
+            chosenDirectories[id] = folder;
+        }
+
         await DatabaseChoicePersister.SaveAsync(
             settingsService,
             secretStore,
             updated,
             Database.SelectedMode,
             Database.ExternalConnectionString,
-            postgresDirectory).ConfigureAwait(true);
+            chosenDirectories).ConfigureAwait(true);
 
+        // Downloads the user pointed at their own folder are installed
+        // there during provisioning and recorded as that component's
+        // location; everything else downloads into the managed store.
+        var downloadFolders = Components.DownloadFolders;
         var external = Database.ExternalConnectionString.Trim();
         return new FirstRunChoices(
             _storage,
             settingsService.Load(),
-            external.Length == 0 ? null : external);
+            external.Length == 0 ? null : external,
+            downloadFolders.Count > 0 ? downloadFolders : null);
     }
 
     /// <summary>

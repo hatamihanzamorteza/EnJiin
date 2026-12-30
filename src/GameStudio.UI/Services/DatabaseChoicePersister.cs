@@ -7,9 +7,9 @@ namespace GameStudio.UI.Services;
 /// recovery flow with the safety rules the startup recovery flow
 /// established: the external connection string only ever goes to the
 /// secret store (never the settings file), a blank connection string
-/// keeps the stored secret instead of overwriting it, and a
-/// user-chosen component directory is recorded in - or removed from -
-/// the component paths. The machine policy's own paths always win at
+/// keeps the stored secret instead of overwriting it, and user-chosen
+/// component directories are recorded in - or removed from - the
+/// component paths. The machine policy's own paths always win at
 /// reconciliation time; nothing here can override them.
 /// </summary>
 public static class DatabaseChoicePersister
@@ -22,7 +22,7 @@ public static class DatabaseChoicePersister
     /// <param name="current">The settings as currently loaded.</param>
     /// <param name="mode">The selected database mode.</param>
     /// <param name="externalConnectionString">The external connection string; blank keeps the stored secret.</param>
-    /// <param name="postgresDirectory">A user-chosen PostgreSQL directory; blank removes a previously chosen one.</param>
+    /// <param name="chosenDirectories">The user-chosen component directories by id; a missing or blank entry removes that component's previously chosen one.</param>
     /// <returns>A task that completes when everything is persisted.</returns>
     public static async Task SaveAsync(
         ISettingsService settingsService,
@@ -30,33 +30,30 @@ public static class DatabaseChoicePersister
         AppSettings current,
         DatabaseMode mode,
         string externalConnectionString,
-        string postgresDirectory)
+        IReadOnlyDictionary<string, string> chosenDirectories)
     {
         ArgumentNullException.ThrowIfNull(settingsService);
         ArgumentNullException.ThrowIfNull(secretStore);
         ArgumentNullException.ThrowIfNull(current);
+        ArgumentNullException.ThrowIfNull(chosenDirectories);
 
-        IReadOnlyDictionary<string, string>? componentPaths = current.ComponentPaths;
-        var directory = postgresDirectory.Trim();
-        if (directory.Length > 0)
+        var paths = new Dictionary<string, string>(current.ComponentPaths ?? EmptyPaths, StringComparer.Ordinal);
+        foreach (var (id, directory) in chosenDirectories)
         {
-            var withPostgres = new Dictionary<string, string>(current.ComponentPaths ?? EmptyPaths, StringComparer.Ordinal)
+            if (!string.IsNullOrWhiteSpace(directory))
             {
-                ["postgresql"] = directory,
-            };
-            componentPaths = withPostgres;
-        }
-        else if (current.ComponentPaths?.ContainsKey("postgresql") == true)
-        {
-            var withoutPostgres = new Dictionary<string, string>(current.ComponentPaths);
-            withoutPostgres.Remove("postgresql");
-            componentPaths = withoutPostgres.Count > 0 ? withoutPostgres : null;
+                paths[id] = directory.Trim();
+            }
+            else
+            {
+                paths.Remove(id);
+            }
         }
 
         settingsService.Save(current with
         {
             DatabaseMode = mode,
-            ComponentPaths = componentPaths,
+            ComponentPaths = paths.Count > 0 ? paths : null,
         });
 
         var connectionString = externalConnectionString.Trim();

@@ -80,8 +80,8 @@ fixed in this phase or is listed with its reason for acceptance.
 - Known limitation, restated: on a private repository, GitHub Actions
   minutes are a real cost - the three-OS e2e proof on every push
   burns roughly an hour of quota (macOS bills 10x). The account ran
-  out mid-phase (see the progress log); the repository is public
+  out mid-phase (see the verification history); the repository is public
   now, the standard runners are free, and the final three-OS proof
   has been collected. If the repository ever goes private again,
   trimming the per-push burn (for example the macOS e2e on a
-  schedule) is the owner's decision to make first.
+  schedule) is a decision for whoever owns the Actions spending.

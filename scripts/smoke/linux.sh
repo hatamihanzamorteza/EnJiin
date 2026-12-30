@@ -12,10 +12,17 @@
 #   1. the AppImage bundles the product icon (.DirIcon),
 #   2. a top-level window with the product title appears within 30 s,
 #   3. a clean profile opens the first-run wizard,
-#   4. the process is still alive 15 s later,
-#   5. no crash report was written,
-#   6. a screenshot lands in smoke-output/screenshot-linux.png,
-#   7. closing the wizard exits the process cleanly (exit code 0).
+#   4. the wizard is driven to the Components step (step 3 of 5) with
+#      the keyboard, and the window title proves the arrival; the
+#      screenshot of the step is saved,
+#   5. the process is still alive 15 s later,
+#   6. no crash report was written,
+#   7. a screenshot lands in smoke-output/screenshot-linux.png,
+#   8. closing the wizard exits the process cleanly (exit code 0),
+#   9. the installed CLI's `components scan` reports the signed
+#      embedded catalog and the searched locations - the proof the
+#      packed app embeds a verified baseline catalog (ADR 0020), and
+#      the command an owner runs on any PC to share a scan report.
 # Needs: xvfb, openbox, xdotool, wmctrl, imagemagick.
 set -euo pipefail
 
@@ -104,12 +111,52 @@ done
 [ -n "$wizard" ] || fail "the first-run wizard did not appear on the clean profile"
 say "the first-run wizard is up"
 
-# 4. Still alive 15 s later (a crash-at-activation would not be).
+# 4. Drive the wizard to the Components step (step 3 of 5) with the
+#    keyboard (Alt+Right, the documented navigation), the way a user
+#    who cannot use a mouse moves through setup. The window must be
+#    activated and focused first - a synthetic key to an unfocused
+#    window is dropped. The window title names the current step, so
+#    the arrival is asserted from outside the process; the screenshot
+#    below is the human evidence.
+xdotool windowactivate --sync "$wizard" >/dev/null 2>&1 || true
+xdotool windowfocus --sync "$wizard" >/dev/null 2>&1 || true
+sleep 1
+xdotool key --clearmodifiers alt+Right
+deadline=$(( $(date +%s) + 20 ))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+    xdotool getwindowname "$wizard" 2>/dev/null | grep -q 'Storage locations' && break
+    sleep 0.5
+done
+xdotool getwindowname "$wizard" | grep -q 'Storage locations' \
+    || fail "the wizard never reached the Storage step (title: $(xdotool getwindowname "$wizard"))"
+say "the storage step is up"
+
+xdotool windowfocus --sync "$wizard" >/dev/null 2>&1 || true
+xdotool key --clearmodifiers alt+Right
+deadline=$(( $(date +%s) + 30 ))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+    xdotool getwindowname "$wizard" 2>/dev/null | grep -q 'Components' && break
+    kill -0 "$app_pid" 2>/dev/null || fail "the process died while driving the wizard"
+    sleep 0.5
+done
+xdotool getwindowname "$wizard" | grep -q 'Components' \
+    || fail "the wizard never reached the Components step (title: $(xdotool getwindowname "$wizard"))"
+say "the Components step is up (title: $(xdotool getwindowname "$wizard"))"
+
+# The step's scan runs on entry; give it a moment, then keep the
+# screenshot as the artifact that shows the populated scan list and the
+# download offer a human user sees.
+sleep 5
+import -window root "$output/screenshot-components-linux.png" || true
+[ -s "$output/screenshot-components-linux.png" ] || fail "no Components screenshot was written"
+say "components screenshot: $output/screenshot-components-linux.png"
+
+# 5. Still alive 15 s later (a crash-at-activation would not be).
 sleep 15
 kill -0 "$app_pid" 2>/dev/null || fail "the process exited while the wizard was showing"
 say "the app is alive 15 s into the wizard"
 
-# 5. No crash report was written anywhere in the state root.
+# 6. No crash report was written anywhere in the state root.
 if compgen -G "$state/crash-reports/*.txt" >/dev/null; then
     echo "::error::a crash report was written during the smoke run:"
     cat "$state"/crash-reports/*.txt >&2 || true
@@ -117,12 +164,12 @@ if compgen -G "$state/crash-reports/*.txt" >/dev/null; then
 fi
 say "no crash reports"
 
-# 6. The screenshot a human can check later.
+# 7. The screenshot a human can check later.
 import -window root "$output/screenshot-linux.png" || true
 [ -s "$output/screenshot-linux.png" ] || fail "no screenshot was written"
 say "screenshot: $output/screenshot-linux.png"
 
-# 7. Graceful close: closing the wizard window ends the process
+# 8. Graceful close: closing the wizard window ends the process
 #    cleanly (exit code 0), exactly like a user canceling setup.
 wmctrl -i -c "$wizard"
 deadline=$(( $(date +%s) + 20 ))
@@ -135,6 +182,19 @@ if kill -0 "$app_pid" 2>/dev/null; then
 fi
 wait "$app_pid"
 say "the app exited cleanly"
-say 'PASS: the packaged Linux app starts, shows the wizard and closes cleanly'
+
+# 9. The installed package's embedded catalog verifies (ADR 0020): the
+#    CLI prints the catalog this build uses - it must be the signed
+#    embedded baseline - and the same searched locations the wizard's
+#    Components step shows. The exit code is 1 on a machine without a
+#    usable PostgreSQL, which is not a failure of this check.
+scan_output="$($app --appimage-extract-and-run components scan 2>&1 || true)"
+echo "$scan_output"
+echo "$scan_output" | grep -q 'Catalog: .*signed: True' \
+    || fail "the installed app does not use a signed embedded catalog"
+echo "$scan_output" | grep -q 'Where I looked:' \
+    || fail "the CLI scan reports no searched locations"
+say "the installed package's embedded catalog verifies (signed baseline)"
+say 'PASS: the packaged Linux app starts, offers a working Components step, and closes cleanly'
 
 INNER

@@ -236,9 +236,89 @@ internal sealed class FakeComponentService : IComponentService
         return Task.FromResult(ImportResult);
     }
 
+    /// <summary>Gets or sets the catalog description returned by <see cref="DescribeCatalog"/>.</summary>
+    public string CatalogDescription { get; set; } = "baseline (sequence 1, signed: True)";
+
+    /// <inheritdoc />
+    public string DescribeCatalog()
+    {
+        return CatalogDescription;
+    }
+
     /// <inheritdoc />
     public int CollectGarbage()
     {
         return 0;
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ComponentScanReport>> ScanAsync(
+        DatabaseMode databaseMode,
+        CancellationToken cancellationToken,
+        string? id = null)
+    {
+        return Task.FromResult<IReadOnlyList<ComponentScanReport>>(
+            Plans
+                .Where(plan => id is null || plan.Id == id)
+                .Select(plan => plan.Scan ?? ComponentScanReport.Empty(plan.Id))
+                .ToList());
+    }
+
+    /// <summary>Gets or sets the verdict <see cref="ProbePathAsync"/> returns; null keeps the not-found default.</summary>
+    public ComponentPathProbe? ProbePathResult { get; set; }
+
+    /// <inheritdoc />
+    public Task<ComponentPathProbe> ProbePathAsync(string id, string path, CancellationToken cancellationToken)
+    {
+        return Task.FromResult(ProbePathResult
+            ?? new ComponentPathProbe(false, null, $"No component found at '{path}'.", ComponentScanReport.Empty(id)));
+    }
+
+    /// <summary>Gets the (id, version, url, sha256) tuples imported from addresses so far.</summary>
+    public List<(string Id, string Version, string Url, string Sha256)> UrlImports { get; } = [];
+
+    /// <summary>Gets or sets the status returned by <see cref="ImportFromUrlAsync"/>.</summary>
+    public ComponentStatus UrlImportResult { get; set; } = new(
+        "postgresql",
+        null,
+        null,
+        null,
+        IsUsable: false,
+        "Not imported yet.");
+
+    /// <inheritdoc />
+    public Task<ComponentStatus> ImportFromUrlAsync(
+        string id,
+        string version,
+        string url,
+        string sha256,
+        string entryPoint,
+        CancellationToken cancellationToken)
+    {
+        UrlImports.Add((id, version, url, sha256));
+        return Task.FromResult(UrlImportResult);
+    }
+
+    /// <summary>Gets the (id, folder) downloads recorded so far.</summary>
+    public List<(string Id, string Folder)> FolderDownloads { get; } = [];
+
+    /// <summary>Gets or sets the status returned by <see cref="DownloadToAsync"/>.</summary>
+    public ComponentStatus FolderDownloadResult { get; set; } = new(
+        "postgresql",
+        null,
+        null,
+        null,
+        IsUsable: false,
+        "Not downloaded yet.");
+
+    /// <inheritdoc />
+    public Task<ComponentStatus> DownloadToAsync(
+        string id,
+        string targetFolder,
+        CancellationToken cancellationToken,
+        IProgress<ComponentDownloadProgress>? progress = null)
+    {
+        FolderDownloads.Add((id, targetFolder));
+        return Task.FromResult(FolderDownloadResult);
     }
 }

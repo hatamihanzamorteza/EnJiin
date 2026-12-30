@@ -18,6 +18,7 @@ using GameStudio.Desktop.Startup;
 ///
 ///   EnJiin components list
 ///   EnJiin components verify [id]
+///   EnJiin components scan [id]
 ///   EnJiin components install
 ///   EnJiin components import &lt;id&gt; &lt;version&gt; &lt;path&gt; &lt;entry-point&gt;
 ///   EnJiin components gc
@@ -58,7 +59,7 @@ public static class CliProgram
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: EnJiin components <list|verify|install|import|gc> [...]");
+            Console.Error.WriteLine("Usage: EnJiin components <list|verify|scan|install|import|gc> [...]");
             return 2;
         }
 
@@ -66,10 +67,80 @@ public static class CliProgram
         {
             "list" => List(),
             "verify" => Verify(args.Length > 1 ? args[1] : null),
+            "scan" => Scan(args.Length > 1 ? args[1] : null),
             "install" => Install(),
             "import" => Import(args),
             "gc" => CollectGarbage(),
             _ => Unknown($"components {args[0]}"),
+        };
+    }
+
+    /// <summary>
+    /// Prints the same machine scan the wizard's "Where I looked" list
+    /// shows: every location searched for each requirement, every
+    /// installation found and how it fits, and which catalog this build
+    /// would use. Read-only - nothing is downloaded, installed or changed.
+    /// </summary>
+    /// <param name="id">Only scan this requirement, when set.</param>
+    /// <returns>0 when every applicable requirement has a usable installation, 1 otherwise.</returns>
+    private static int Scan(string? id)
+    {
+        using var services = BuildServices();
+        var settings = LoadSettings();
+
+        Console.WriteLine($"Machine scan for the {settings.Settings.DatabaseMode.ToString().ToLowerInvariant()} database mode");
+        Console.WriteLine($"Catalog: {services.Service.DescribeCatalog()}");
+        Console.WriteLine();
+
+        var reports = services.Service
+            .ScanAsync(settings.Settings.DatabaseMode, CancellationToken.None, id)
+            .GetAwaiter().GetResult();
+
+        var allUsable = true;
+        foreach (var report in reports)
+        {
+            var usable = report.Installations.Count(i => i.Fit == ComponentScanFit.Usable);
+            Console.WriteLine($"{report.Id}: {report.Summary}");
+            foreach (var installation in report.Installations)
+            {
+                var note = installation.ArchitectureNote is null
+                    ? string.Empty
+                    : $" [{installation.ArchitectureNote}]";
+                Console.WriteLine($"  {installation.Version,-10} {FitText(installation.Fit),-22} {installation.ExecutablePath}{note}");
+            }
+
+            Console.WriteLine("  Where I looked:");
+            foreach (var probe in report.Probes)
+            {
+                var detail = probe.Detail is null ? string.Empty : $" ({probe.Detail})";
+                Console.WriteLine($"    [{probe.Kind}] {probe.Location}: {probe.Result}{detail}");
+            }
+
+            Console.WriteLine();
+            allUsable &= usable > 0;
+        }
+
+        if (reports.Count == 0)
+        {
+            Console.WriteLine(id is null
+                ? "No requirements apply to this configuration."
+                : $"No requirement named '{id}' exists in this build.");
+            return id is null ? 0 : 2;
+        }
+
+        return allUsable ? 0 : 1;
+    }
+
+    private static string FitText(ComponentScanFit fit)
+    {
+        return fit switch
+        {
+            ComponentScanFit.Usable => "usable",
+            ComponentScanFit.TooOld => "too old",
+            ComponentScanFit.TooNew => "too new",
+            ComponentScanFit.DifferentMajorThanData => "different major",
+            ComponentScanFit.NotRunnable => "did not run",
+            _ => fit.ToString(),
         };
     }
 

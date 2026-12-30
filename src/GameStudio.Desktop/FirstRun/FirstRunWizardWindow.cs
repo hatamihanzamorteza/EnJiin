@@ -1,5 +1,6 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using GameStudio.UI;
 using GameStudio.UI.ViewModels.FirstRun;
@@ -41,9 +42,50 @@ public sealed class FirstRunWizardWindow : Window
         Content = new ContentControl { Content = viewModel };
         AutomationProperties.SetName((Avalonia.StyledElement)Content, "First run wizard");
 
+        // The title names the current step, so the taskbar (and any
+        // assistive tool) tells where in the setup the user is.
+        viewModel.PropertyChanged += OnViewModelPropertyChanged;
+
         viewModel.CloseRequested += OnCloseRequested;
         Closing += OnWindowClosing;
         Closed += OnWindowClosed;
+    }
+
+    /// <summary>
+    /// Keyboard navigation for the whole wizard: Alt+Right and Alt+Left
+    /// run the same commands as the buttons, so the flow is usable
+    /// without a mouse. A key pressed before any control is focused
+    /// starts its route at the window, and one pressed inside a control
+    /// bubbles up to it - so handling it here covers both.
+    /// </summary>
+    /// <param name="e">The key event.</param>
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+
+        if (e.Handled || e.KeyModifiers != KeyModifiers.Alt)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Right && _viewModel.NextCommand.CanExecute(null))
+        {
+            _viewModel.NextCommand.Execute(null);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Left && _viewModel.BackCommand.CanExecute(null))
+        {
+            _viewModel.BackCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(FirstRunWizardViewModel.CurrentStep))
+        {
+            Title = $"{_viewModel.Title} - {_viewModel.CurrentStep.StepTitle}";
+        }
     }
 
     private void OnCloseRequested(object? sender, bool completed)

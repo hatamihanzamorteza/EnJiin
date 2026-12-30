@@ -15,12 +15,24 @@
 #      resource, and the Desktop / Start Menu shortcuts exist,
 #   3. a top-level window with the product title appears within 30 s,
 #   4. a clean profile opens the first-run wizard,
-#   5. the process is still alive 15 s later,
-#   6. no crash report was written,
-#   7. a screenshot lands in smoke-output/screenshot-windows.png
+#   5. the wizard is driven to the Components step (step 3 of 5), and
+#      the step that once dead-ended now works: the "Where I looked"
+#      scan list is populated, a download is offered with its exact
+#      size and is enabled, and none of the old error sentences ("the
+#      catalog could not be loaded or verified", "no detection rule
+#      exists") appears anywhere in the window; a screenshot of the
+#      step is saved,
+#   6. the process is still alive 15 s later,
+#   7. no crash report was written,
+#   8. a screenshot lands in smoke-output/screenshot-windows.png
 #      (when the session's screen is black, UI Automation proves the
 #      window instead),
-#   8. closing the window exits the process cleanly (exit code 0).
+#   9. closing the window exits the process cleanly (exit code 0),
+#  10. the installed CLI's `components scan` reports the signed
+#      embedded catalog and the same searched locations - the proof
+#      the packed installer embeds a verified baseline catalog
+#      (ADR 0020) - and the same command doubles as the report an
+#      owner runs on any PC.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
@@ -145,7 +157,143 @@ if (-not $title) {
 }
 Say "the first-run wizard is up"
 
-# 5. Still alive 15 s later (a crash-at-activation would not be).
+# 5. Drive the wizard to the Components step through the same buttons a
+#    user clicks, then prove the step that dead-ended on Windows 11 now
+#    works. UI Automation drives and asserts from outside the process,
+#    so the proof covers the real packed app.
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
+$uiaRoot = [System.Windows.Automation.AutomationElement]::RootElement
+$processCondition = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $proc.Id)
+$app = $null
+$deadline = (Get-Date).AddSeconds(20)
+while (-not $app -and (Get-Date) -lt $deadline) {
+    $app = $uiaRoot.FindFirst([System.Windows.Automation.TreeScope]::Children, $processCondition)
+    if (-not $app) { Start-Sleep -Milliseconds 250 }
+}
+if (-not $app) {
+    Fail "UI Automation found no window for the EnJiin process"
+}
+
+function Find-AllElements {
+    return $script:app.FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.Condition]::TrueCondition)
+}
+
+function Wait-ElementNamed([regex]$Pattern, [int]$Seconds) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        $elements = Find-AllElements
+        for ($i = 0; $i -lt $elements.Count; $i++) {
+            if ($elements.Item($i).Current.Name -match $Pattern) {
+                return $elements.Item($i)
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    return $null
+}
+
+function Invoke-NextStep {
+    $buttonCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::NameProperty, 'Go to the next step')
+    $button = $script:app.FindFirst(
+        [System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+    if (-not $button) {
+        Fail "the Next button was not found in the wizard"
+    }
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+Say "driving the wizard to the Components step"
+Invoke-NextStep
+if (-not (Wait-ElementNamed 'Step 2 of 5' 20)) {
+    Fail "the wizard never reached the Storage step"
+}
+Say "the storage step is up"
+Invoke-NextStep
+if (-not (Wait-ElementNamed 'Step 3 of 5' 30)) {
+    Fail "the wizard never reached the Components step"
+}
+Say "the Components step is up"
+
+# The machine scan list: "Where I looked (N locations)" with N >= 1.
+$scanHeader = Wait-ElementNamed 'Where I looked \([1-9]\d* locations\)' 60
+if (-not $scanHeader) {
+    Fail "the Components step shows no populated 'Where I looked' scan list"
+}
+$probeCount = 0
+if ($scanHeader.Current.Name -match 'Where I looked \((\d+) locations\)') {
+    $probeCount = [int]$Matches[1]
+}
+Say "the scan lists the $probeCount location(s) it searched"
+
+# The step works on any machine, and what it offers is the machine's
+# truth: either a download with its exact size (a machine without a
+# usable PostgreSQL - the Windows runner image currently ships a
+# PostgreSQL 17, in which case the step reuses it), or a found
+# installation with a one-click Use this. Either way there is no dead
+# end, and the wrong one would fail the assertions below.
+$foundUsable = Wait-ElementNamed 'Use this found installation' 10
+$download = if ($foundUsable) { $null } else { Wait-ElementNamed 'Download \S+ consent checkbox, .+ \d+(\.\d+)? (KB|MB|GB) into the chosen folder' 60 }
+if ($download) {
+    if (-not $download.Current.IsEnabled) {
+        Fail "the download offer is visible but disabled"
+    }
+    Say "the download offer is enabled: $($download.Current.Name)"
+}
+elseif ($foundUsable) {
+    Say "a usable existing installation was found; the step offers one-click Use this"
+}
+else {
+    Fail "neither a download offer with an exact size nor a usable found installation was shown"
+}
+
+# None of the old dead-end sentences may appear anywhere in the window.
+foreach ($old in @('could not be loaded or verified', 'no detection rule exists')) {
+    $elements = Find-AllElements
+    for ($i = 0; $i -lt $elements.Count; $i++) {
+        $name = $elements.Item($i).Current.Name
+        if ($name -and $name -like "*$old*") {
+            Fail "an old error sentence is still shown: $name"
+        }
+    }
+}
+Say "none of the old error sentences appears"
+
+# A screenshot of the Components step, with the searched locations
+# expanded, as the evidence a human can check.
+try {
+    $expander = $scanHeader.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expander.Expand()
+    Start-Sleep -Seconds 2
+} catch {
+    Say "the scan expander could not be opened through UI Automation (the count is still asserted)"
+}
+
+function Capture-Screen([string]$Path) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bitmap.Size)
+    $graphics.Dispose()
+    $bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bitmap.Dispose()
+}
+
+$componentsShot = Join-Path $OutputDir 'screenshot-components-windows.png'
+try {
+    Capture-Screen $componentsShot
+    Say "components screenshot: $componentsShot"
+} catch {
+    Say "the components screenshot could not be captured: $($_.Exception.Message)"
+}
+
+# 6. Still alive 15 s later (a crash-at-activation would not be).
 Start-Sleep -Seconds 15
 $proc.Refresh()
 if ($proc.HasExited) {
@@ -153,7 +301,7 @@ if ($proc.HasExited) {
 }
 Say "the app is alive 15 s into the wizard"
 
-# 6. No crash report was written.
+# 7. No crash report was written.
 $crashReports = Join-Path $StateRoot 'crash-reports'
 if (Test-Path $crashReports) {
     $reports = Get-ChildItem $crashReports -Filter '*.txt'
@@ -163,51 +311,40 @@ if (Test-Path $crashReports) {
 }
 Say "no crash reports"
 
-# 7. The screenshot a human can check later. When the runner's desktop
+# 8. The screenshot a human can check later. When the runner's desktop
 #    renders black, UI Automation proves the window exists instead.
 $screenshot = Join-Path $OutputDir 'screenshot-windows.png'
-Add-Type -AssemblyName System.Windows.Forms
-$bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
-$bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
-$graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-$graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bitmap.Size)
-$graphics.Dispose()
 
 $blank = $true
-for ($x = 0; $x -lt $bitmap.Width -and $blank; $x += 25) {
-    for ($y = 0; $y -lt $bitmap.Height -and $blank; $y += 25) {
-        $pixel = $bitmap.GetPixel($x, $y)
-        if ($pixel.R -gt 16 -or $pixel.G -gt 16 -or $pixel.B -gt 16) {
-            $blank = $false
+try {
+    Capture-Screen $screenshot
+    $captured = [System.Drawing.Image]::FromFile($screenshot)
+    for ($x = 0; $x -lt $captured.Width -and $blank; $x += 25) {
+        for ($y = 0; $y -lt $captured.Height -and $blank; $y += 25) {
+            $pixel = $captured.GetPixel($x, $y)
+            if ($pixel.R -gt 16 -or $pixel.G -gt 16 -or $pixel.B -gt 16) {
+                $blank = $false
+            }
         }
     }
+    $captured.Dispose()
 }
-$bitmap.Save($screenshot, [System.Drawing.Imaging.ImageFormat]::Png)
-$bitmap.Dispose()
+catch {
+    Say "the screen could not be captured: $($_.Exception.Message)"
+}
 
 if ($blank) {
     Say "the captured screen is blank (a headless session); proving the window through UI Automation"
-    Add-Type -AssemblyName UIAutomationClient
-    Add-Type -AssemblyName UIAutomationTypes
-    $root = [System.Windows.Automation.AutomationElement]::RootElement
-    $condition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
-        $proc.Id)
-    $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $condition)
-    if ($windows.Count -eq 0) {
-        Fail "UI Automation found no window for the EnJiin process"
+    if (-not (Wait-ElementNamed 'Where I looked \([1-9]\d* locations\)' 10)) {
+        Fail "UI Automation cannot see the Components step content"
     }
-    $names = for ($i = 0; $i -lt $windows.Count; $i++) { $windows.Item($i).Current.Name }
-    if (-not ($names -match 'Set up EnJiin')) {
-        Fail "UI Automation found the windows ($($names -join ', ')) but not the wizard"
-    }
-    Say "UI Automation confirms the wizard window"
+    Say "UI Automation confirms the Components step"
 }
 else {
     Say "screenshot: $screenshot"
 }
 
-# 8. Graceful close: closing the window ends the process cleanly
+# 9. Graceful close: closing the window ends the process cleanly
 #    (exit code 0), exactly like a user canceling setup.
 [void]$proc.CloseMainWindow()
 if (-not $proc.WaitForExit(20000)) {
@@ -219,4 +356,21 @@ if ($proc.ExitCode -ne 0) {
     Fail "the process exited with $($proc.ExitCode) after the window was closed"
 }
 Say "the app exited cleanly"
-Say 'PASS: the installed Windows app starts, shows the wizard and closes cleanly'
+
+# 10. The installed package's embedded catalog verifies (ADR 0020):
+#     the CLI's `components scan` prints the catalog this build uses -
+#     it must be the signed embedded baseline - and the same searched
+#     locations the wizard showed. This is also the command an owner
+#     runs on any PC to share a scan report; its exit code is 1 on a
+#     machine without PostgreSQL, which is not a failure of this check.
+$env:ENJIIN_STATE_ROOT = $StateRoot
+$scanOutput = & $currentExe components scan 2>&1 | Out-String
+Say $scanOutput
+if ($scanOutput -notmatch 'Catalog: .*signed: True') {
+    Fail "the installed app does not use a signed embedded catalog"
+}
+if ($scanOutput -notmatch 'Where I looked:') {
+    Fail "the CLI scan reports no searched locations"
+}
+Say "the installed package's embedded catalog verifies (signed baseline)"
+Say 'PASS: the installed Windows app starts, offers a working Components step, and closes cleanly'

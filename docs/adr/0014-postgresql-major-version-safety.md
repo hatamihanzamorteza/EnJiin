@@ -87,7 +87,7 @@ any download is offered.
   apt PostgreSQL 16 and 17 binaries on Linux run the upgrade flow end
   to end, and the EDB archive runs the full provisioner lifecycle on
   Windows (and under Rosetta on macOS).
-- Until the owner rotates the key and moves the catalog to a newer
+- Until the signing key is rotated and the catalog moves to a newer
   major, every shipped build accepts 17 only; a build that wanted 18
   would need to change the range and its users would be walked through
   the upgrade flow.

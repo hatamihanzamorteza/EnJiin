@@ -40,12 +40,48 @@ what the selected database mode needs:
 
 - **Managed database (default)**: a private PostgreSQL 17 cluster under
   the state root - loopback-only, random port, passwords generated at
-  install and stored in the OS credential store. If a PostgreSQL 16.4+
-  is already installed (registry, Program Files, PATH, Homebrew,
-  Postgres.app...), its binaries are reused for the private cluster;
-  the installed server and its data are never touched.
+  install and stored in the OS credential store. If a PostgreSQL is
+  already installed, the wizard's Components step finds it (see below)
+  and offers to use it for the private cluster; the installed server
+  and its data are never touched.
 - **External database**: enter your server's connection string; zero
   components are needed (the docker compose workflow).
+
+### How the wizard's Components step works
+
+Every build carries a signed list of the packages it can download (the
+baseline catalog, ADR 0020), so a download is offered whenever the
+machine has internet access - it never depends on a GitHub release
+being marked "latest" or on the vendor's website being reachable.
+
+For each requirement the step searches the machine - registry (HKLM
+and HKCU, 64 and 32 bit), `PGBIN`/`PGHOME`/`PGROOT`, Program Files and
+per-user folders, scoop/Chocolatey/winget locations, other drives,
+the `PATH`, and folders remembered from earlier choices - and lists
+**every location searched** ("Where I looked") and **every
+installation found**, with the version read from the executable and
+its fit (usable, too old, too new, wrong major for the existing data,
+not runnable). The choices per requirement, always in this order:
+
+1. **Use what was found** - one click per usable installation.
+2. **Point at a folder** - typed or picked; the step validates it live
+   and says exactly what it looked for there.
+3. **Download** - into the managed components store by default, or
+   any folder you choose; the exact size, the free space there and a
+   consent checkbox are shown before anything moves. The download
+   verifies the archive's SHA-256 against the signed list before
+   extraction and health-checks the binaries afterwards. A download
+   that lands in your own folder becomes the component's location;
+   EnJiin never modifies it again.
+4. **Import an offline bundle** - a zip file plus its version, no
+   network needed.
+5. **Advanced: a specific address and its SHA-256** - for machines
+   whose catalog or mirrors are unreachable; the hash is mandatory
+   and nothing is extracted before it verifies.
+
+A machine without a usable PostgreSQL and without a downloadable
+archive for its platform (Linux today) still gets a truthful row: the
+other options, and a statement of what was searched.
 
 ## Where data lives
 
@@ -65,6 +101,8 @@ components that still satisfy the app's requirements (R4).
 ```
 EnJiin components list            # what is installed, versions, paths, sizes
 EnJiin components verify [id]     # run health checks
+EnJiin components scan [id]       # the machine scan the wizard shows: every location searched,
+                                   #   every installation found with its fit, and the catalog in use
 EnJiin components install         # reconcile with the catalog (downloads what is missing)
 EnJiin components import <id> <version> <path> <entry-point>   # offline import
 EnJiin components gc              # remove unreferenced old versions

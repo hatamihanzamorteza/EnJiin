@@ -38,3 +38,8 @@ logs/
 .catalog-cache/
 release-notes.md
 releases/
+
+# The CI-generated catalog (downloaded from the build-catalog job) is
+# never committed; only the unsigned development baseline is.
+catalog/generated/
+.catalog-cache/

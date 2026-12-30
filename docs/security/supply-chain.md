@@ -27,14 +27,14 @@ archives the catalog points at. Each has a distinct trust chain.
    wrongly signed, tampered or structurally invalid catalog is
    "unavailable": nothing is downloaded from it, ever. The private key
    lives only as the repository secret `CATALOG_SIGNING_KEY` (CI) plus
-   the owner's offline backup; it is never committed, logged or
+   the offline backup ADR 0010 requires; it is never committed, logged or
    shipped.
    - *Feed source restriction:* a catalog URL configured through the
      policy or `ENJIIN_COMPONENT_CATALOG_URL` must be **HTTPS**, or
      plain HTTP bound to the machine's loopback interface (the local
      test feed). Plain HTTP to a remote host, `file:` and `ftp:` are
-     refused - a URL the owner did not secure is treated as no feed,
-     never silently replaced by the default.
+     refused - a URL the administrator did not secure is treated as no
+     feed, never silently replaced by the default.
    - *Anti-rollback:* a machine that already holds version N of a
      component never installs anything older from a catalog - even a
      correctly signed one. A stale or hostile feed offering last
@@ -47,6 +47,25 @@ archives the catalog points at. Each has a distinct trust chain.
    not retried. Extraction is traversal-safe (dot-dot, absolute paths,
    drive letters and link/device entries rejected). Installs are
    staged and atomically renamed under a cross-process lock.
+   - *Baseline embedded (ADR 0020):* every build embeds a signed
+     baseline catalog, verified against the embedded public key; the
+     online feed can only refresh it (newer sequence, validly signed,
+     unexpired), never disable it. A build without a usable catalog
+     cannot ship: the nightly and release pipelines require the
+     signing key, and the packaged smokes assert the installed app
+     reports a signed catalog.
+   - *Mirrors:* after hash-verifying each pinned vendor archive, the
+     `catalog-publish` workflow mirrors it at a deterministic name on
+     this repository's own `component-catalog` release, and the
+     catalog lists that URL beside the vendor's. The acquirer tries
+     the vendor first and each mirror after it, so a vendor URL that
+     disappears never breaks a download. Redistribution is permitted
+     by the artifacts' licences (recorded per source in
+     `tools/GameStudio.CatalogBuilder/catalog-sources.json`; the
+     PostgreSQL Licence is BSD-style and requires retaining the
+     copyright notice, which the mirrored archive itself carries).
+     The `catalog-health` workflow verifies weekly that every
+     catalogued URL answers with the catalogued size.
 
 ## Build integrity
 
@@ -71,8 +90,8 @@ archives the catalog points at. Each has a distinct trust chain.
   only as the `CATALOG_SIGNING_KEY` repository secret. Compromise of
   the repository secret equals compromise of catalog authenticity;
   rotating the pair and shipping a release recovers.
-- Windows/macOS packages are unsigned until the owner configures code
-  signing; unsigned builds are labelled.
+- Windows/macOS packages are unsigned until code signing is
+  configured; unsigned builds are labelled.
 - Build provenance is unavailable while the repository is private.
 - The catalog currently has no Linux artefact (no verified
   plain-archive source); Linux machines resolve components from the
