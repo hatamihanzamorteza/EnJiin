@@ -16,6 +16,23 @@ using Xunit;
 namespace GameStudio.Desktop.Tests;
 
 /// <summary>
+/// One collection for every headless-UI test class. Each xUnit test
+/// collection gets its own isolated headless application; when the
+/// three nested classes of <see cref="HeadlessWindowsTests"/> ran as
+/// parallel collections, their concurrent app initializations raced
+/// inside Avalonia's render loop (a compositor built on one thread
+/// while its dispatcher belonged to another) and the macOS runner lost
+/// that race exactly once - a cleanup-time <c>InvalidOperationException</c>
+/// in <c>DefaultRenderLoop.Add</c>. One collection means one session,
+/// initialized once, used from one place at a time; the non-headless
+/// test classes of this project keep running in parallel.
+/// </summary>
+[CollectionDefinition("headless-ui")]
+public sealed class HeadlessUiCollection
+{
+}
+
+/// <summary>
 /// The real GUI proof at unit level (ADR 0018): every window and view of
 /// the product constructs headlessly - the exact operation that crashed
 /// the shipped nightly, where a hand-written InitializeComponent shadowed
@@ -43,6 +60,7 @@ public static class HeadlessWindowsTests
                 .UseSkia();
     }
 
+    [Collection("headless-ui")]
     public sealed class ConstructionTests
     {
         [AvaloniaFact]
@@ -107,6 +125,7 @@ public static class HeadlessWindowsTests
         }
     }
 
+    [Collection("headless-ui")]
     public sealed class NamedControlTests
     {
         [AvaloniaFact]
@@ -156,6 +175,7 @@ public static class HeadlessWindowsTests
         }
     }
 
+    [Collection("headless-ui")]
     public sealed class RenderTests
     {
         [AvaloniaFact]
