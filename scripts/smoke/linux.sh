@@ -113,10 +113,15 @@ say "the first-run wizard is up"
 
 # 4. Drive the wizard to the Components step (step 3 of 5) with the
 #    keyboard (Alt+Right, the documented navigation), the way a user
-#    who cannot use a mouse moves through setup. The window title
-#    names the current step, so the arrival is asserted from outside
-#    the process; the screenshot below is the human evidence.
-xdotool key --window "$wizard" alt+Right
+#    who cannot use a mouse moves through setup. The window must be
+#    activated and focused first - a synthetic key to an unfocused
+#    window is dropped. The window title names the current step, so
+#    the arrival is asserted from outside the process; the screenshot
+#    below is the human evidence.
+xdotool windowactivate --sync "$wizard" >/dev/null 2>&1 || true
+xdotool windowfocus --sync "$wizard" >/dev/null 2>&1 || true
+sleep 1
+xdotool key --clearmodifiers alt+Right
 deadline=$(( $(date +%s) + 20 ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
     xdotool getwindowname "$wizard" 2>/dev/null | grep -q 'Storage locations' && break
@@ -126,7 +131,8 @@ xdotool getwindowname "$wizard" | grep -q 'Storage locations' \
     || fail "the wizard never reached the Storage step (title: $(xdotool getwindowname "$wizard"))"
 say "the storage step is up"
 
-xdotool key --window "$wizard" alt+Right
+xdotool windowfocus --sync "$wizard" >/dev/null 2>&1 || true
+xdotool key --clearmodifiers alt+Right
 deadline=$(( $(date +%s) + 30 ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
     xdotool getwindowname "$wizard" 2>/dev/null | grep -q 'Components' && break

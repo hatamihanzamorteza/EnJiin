@@ -171,7 +171,14 @@ public sealed partial class ComponentsStepViewModel : WizardStepViewModelBase
 
             RewireRows(rows);
             Rows = rows;
-            DownloadSourceNote = DescribeDownloadSource(_service.DescribeCatalog());
+
+            // The catalog description may still be undecided when every
+            // requirement resolved locally - deciding it can touch the
+            // network, so it never runs on the UI thread (a synchronous
+            // wait there froze the wizard on machines that had
+            // PostgreSQL).
+            DownloadSourceNote = DescribeDownloadSource(
+                await Task.Run(() => _service!.DescribeCatalog()).ConfigureAwait(true));
 
             PrerequisiteWarning = await CheckPrerequisiteAsync().ConfigureAwait(true);
         }

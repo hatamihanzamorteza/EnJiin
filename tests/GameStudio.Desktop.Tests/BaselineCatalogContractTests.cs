@@ -164,9 +164,24 @@ public sealed class BaselineCatalogContractTests : IDisposable
 
         if (hasVendorArchive)
         {
-            Assert.Equal(ComponentPlanState.WillDownload, postgres.State);
-            Assert.NotNull(postgres.DownloadSizeBytes);
-            Assert.True(postgres.DownloadSizeBytes > 0, "the offered download carries no size.");
+            // The machine's truth: a machine without a usable PostgreSQL
+            // is offered the download with its exact size; a machine
+            // that has one (the Windows CI runner image ships a
+            // PostgreSQL 17) gets it reused - both prove the default
+            // configuration works with the feed unreachable. The macOS
+            // runner has no PostgreSQL, so it always proves the download
+            // branch.
+            if (postgres.State == ComponentPlanState.WillDownload)
+            {
+                Assert.NotNull(postgres.DownloadSizeBytes);
+                Assert.True(postgres.DownloadSizeBytes > 0, "the offered download carries no size.");
+            }
+            else
+            {
+                Assert.Equal(ComponentPlanState.FoundExisting, postgres.State);
+                Assert.False(string.IsNullOrWhiteSpace(postgres.Version), "a found component carries its version.");
+                Assert.False(string.IsNullOrWhiteSpace(postgres.Path), "a found component carries its location.");
+            }
         }
         else
         {

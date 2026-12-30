@@ -231,15 +231,26 @@ if ($scanHeader.Current.Name -match 'Where I looked \((\d+) locations\)') {
 }
 Say "the scan lists the $probeCount location(s) it searched"
 
-# A download is offered with its exact size, and the offer is enabled.
-$download = Wait-ElementNamed 'Download \S+ consent checkbox, .+ \d+(\.\d+)? (KB|MB|GB) into the chosen folder' 60
-if (-not $download) {
-    Fail "no download offer with an exact size was visible on the Components step"
+# The step works on any machine, and what it offers is the machine's
+# truth: either a download with its exact size (a machine without a
+# usable PostgreSQL - the Windows runner image currently ships a
+# PostgreSQL 17, in which case the step reuses it), or a found
+# installation with a one-click Use this. Either way there is no dead
+# end, and the wrong one would fail the assertions below.
+$foundUsable = Wait-ElementNamed 'Use this found installation' 10
+$download = if ($foundUsable) { $null } else { Wait-ElementNamed 'Download \S+ consent checkbox, .+ \d+(\.\d+)? (KB|MB|GB) into the chosen folder' 60 }
+if ($download) {
+    if (-not $download.Current.IsEnabled) {
+        Fail "the download offer is visible but disabled"
+    }
+    Say "the download offer is enabled: $($download.Current.Name)"
 }
-if (-not $download.Current.IsEnabled) {
-    Fail "the download offer is visible but disabled"
+elseif ($foundUsable) {
+    Say "a usable existing installation was found; the step offers one-click Use this"
 }
-Say "the download offer is enabled: $($download.Current.Name)"
+else {
+    Fail "neither a download offer with an exact size nor a usable found installation was shown"
+}
 
 # None of the old dead-end sentences may appear anywhere in the window.
 foreach ($old in @('could not be loaded or verified', 'no detection rule exists')) {
