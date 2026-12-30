@@ -17,6 +17,22 @@ public sealed class SingleInstanceGuardTests : IDisposable
     }
 
     [Fact]
+    public void Different_lock_directories_do_not_contend()
+    {
+        // One instance per state anchor, like the non-Windows file lock
+        // always promised: two anchors, two primaries. On the fixed
+        // mutex name this failed on Windows whenever any other process
+        // on the machine held the slot - which is how two parallel
+        // test hosts of the same suite failed each other's guard tests
+        // on the runners.
+        using var first = SingleInstanceGuard.TryAcquire(Path.Combine(_directory, "one"));
+        using var second = SingleInstanceGuard.TryAcquire(Path.Combine(_directory, "two"));
+
+        Assert.True(first.IsPrimary);
+        Assert.True(second.IsPrimary);
+    }
+
+    [Fact]
     public void Second_guard_is_not_primary()
     {
         using var first = SingleInstanceGuard.TryAcquire(_directory);
