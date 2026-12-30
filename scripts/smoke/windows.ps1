@@ -369,7 +369,7 @@ Say $scanOutput
 if ($scanOutput -notmatch 'Catalog: .*signed: True') {
     Fail "the installed app does not use a signed embedded catalog"
 }
-if ($scanOutput -notmatch '\d+ location') {
+if ($scanOutput -notmatch 'Where I looked:') {
     Fail "the CLI scan reports no searched locations"
 }
 Say "the installed package's embedded catalog verifies (signed baseline)"

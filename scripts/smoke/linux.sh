@@ -192,7 +192,7 @@ scan_output="$($app --appimage-extract-and-run components scan 2>&1 || true)"
 echo "$scan_output"
 echo "$scan_output" | grep -q 'Catalog: .*signed: True' \
     || fail "the installed app does not use a signed embedded catalog"
-echo "$scan_output" | grep -Eq '[0-9]+ location' \
+echo "$scan_output" | grep -q 'Where I looked:' \
     || fail "the CLI scan reports no searched locations"
 say "the installed package's embedded catalog verifies (signed baseline)"
 say 'PASS: the packaged Linux app starts, offers a working Components step, and closes cleanly'

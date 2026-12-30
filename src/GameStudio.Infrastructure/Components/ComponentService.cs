@@ -807,8 +807,20 @@ public sealed class ComponentService : IComponentService, IComponentLocator
             environment: null,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        var usable = scan.Installations.FirstOrDefault(i => i.Fit == InstallationFit.Usable);
+        // The verdict must be about the folder the user named: only
+        // installations found under it count, never one found elsewhere
+        // on the machine (a usable PostgreSQL in Program Files must not
+        // validate an empty folder).
+        var normalizedPath = Path.GetFullPath(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        var installations = scan.Installations
+            .Where(i => Path.GetFullPath(i.ExecutablePath).StartsWith(
+                normalizedPath + Path.DirectorySeparatorChar, comparison))
+            .ToList();
         var port = ToPort(scan)!;
+        var usable = installations.FirstOrDefault(i => i.Fit == InstallationFit.Usable);
         if (usable is not null)
         {
             return new ComponentPathProbe(
@@ -818,8 +830,9 @@ public sealed class ComponentService : IComponentService, IComponentLocator
                 port);
         }
 
-        var reason = scan.Installations.Count > 0
-            ? scan.Summary
+        var reason = installations.Count > 0
+            ? string.Join("; ", installations.Select(i =>
+                $"{i.SemanticVersion?.ToString() ?? "unknown version"} at {i.ExecutablePath} ({i.Detail})"))
             : Directory.Exists(path)
                 ? $"no {ComponentResolver.GetDetectRule(requirement)?.ExecutableName ?? requirement.Id.Value} executable was found there"
                 : "the folder does not exist";
