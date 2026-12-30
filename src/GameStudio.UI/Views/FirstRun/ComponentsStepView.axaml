@@ -86,7 +86,7 @@
                 </ItemsControl>
 
                 <Expander IsExpanded="{Binding IsScanExpanded, Mode=TwoWay}"
-                          AutomationProperties.Name="Where I looked">
+                          AutomationProperties.Name="{Binding ScanHeader}">
                   <Expander.Header>
                     <TextBlock Text="{Binding ScanHeader}" />
                   </Expander.Header>
@@ -97,8 +97,7 @@
                       <DataTemplate x:DataType="app:ComponentScanProbe">
                         <TextBlock Text="{Binding Display}"
                                    TextWrapping="Wrap"
-                                   Classes="hintText"
-                                   AutomationProperties.Name="Scan probe" />
+                                   Classes="hintText" />
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>

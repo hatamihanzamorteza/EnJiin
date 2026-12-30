@@ -135,7 +135,7 @@ public sealed class ComponentService : IComponentService, IComponentLocator
     /// </summary>
     /// <param name="policy">The machine policy.</param>
     /// <returns>True when the unsigned development baseline may be used.</returns>
-    internal static bool IsUnsignedBaselineAllowed(MachinePolicy policy)
+    public static bool IsUnsignedBaselineAllowed(MachinePolicy policy)
     {
 #if DEBUG
         return true;
@@ -252,7 +252,9 @@ public sealed class ComponentService : IComponentService, IComponentLocator
         {
             return PlannedUnavailable(requirement,
                 $"The download list has no version of '{requirement.Id}' matching {requirement.Range} " +
-                $"for this kind of machine." + why,
+                $"for this kind of machine - nothing will be downloaded for it here. Use an installation " +
+                "already on this machine (the scan list shows where EnJiin looked), point at its folder " +
+                "yourself, or import it from a file you already have." + why,
                 scan);
         }
 

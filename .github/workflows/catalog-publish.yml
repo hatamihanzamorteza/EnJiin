@@ -1,0 +1,153 @@
+name: catalog-publish
+
+# The live component catalog (ADR 0020): published at a stable URL that
+# never depends on releases/latest - the rolling release tagged
+# component-catalog - and updated whenever the pinned sources change
+# and weekly, so a catalog's expiry date can never pass while nobody
+# rebuilds it. The same shared script every channel builds with also
+# lists a mirror URL for every vendor archive at a deterministic name
+# under this release; the workflow uploads the verified archives there,
+# so a vendor URL that disappears never breaks a download.
+#
+# The application's DefaultCatalogUrl points at
+# releases/download/component-catalog/component-catalog.json - the
+# online catalog is a refresh of the embedded baseline, never its only
+# source.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/GameStudio.CatalogBuilder/catalog-sources.json'
+      - 'src/GameStudio.Desktop/components.manifest.json'
+  schedule:
+    # Weekly, beside the vendor-health check: a fresh sequence keeps
+    # the expiry horizon current even when nothing changes.
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  publish:
+    name: build, sign, mirror and publish the catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (full history for MinVer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Build and sign the catalog
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          chmod +x scripts/release/build-catalog.sh
+          scripts/release/build-catalog.sh \
+            --output-dir catalog/generated \
+            --mirror-base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/component-catalog" \
+            --require-signing
+
+      - name: Stage the mirrored archives under their catalog names
+        # The builder downloaded and hash-verified every archive into
+        # .catalog-cache; this step copies each one out under the
+        # deterministic name the catalog lists, matching by SHA-256.
+        run: |
+          set -euo pipefail
+          mkdir -p catalog/mirrors
+          python3 - <<'PY'
+          import hashlib, json, os, shutil, sys
+
+          catalog = json.load(open('catalog/generated/component-catalog.json'))
+          cache_files = [os.path.join('.catalog-cache', name) for name in os.listdir('.catalog-cache')]
+          hashes = {}
+          for path in cache_files:
+              with open(path, 'rb') as handle:
+                  hashes[hashlib.sha256(handle.read()).hexdigest()] = path
+
+          problems = []
+          for component in catalog['components']:
+              for version in component['versions']:
+                  for artefact in version['artefacts']:
+                      expected = artefact.get('sha256', '').lower()
+                      source = hashes.get(expected)
+                      if source is None:
+                          problems.append(f"{component['id']} {artefact.get('runtimeId')}: no cached archive with SHA-256 {expected}")
+                          continue
+                      for mirror in artefact.get('mirrors', []):
+                          destination = os.path.join('catalog/mirrors', mirror.rsplit('/', 1)[1])
+                          shutil.copyfile(source, destination)
+                          print(f"staged {destination} ({artefact['size']} bytes, verified)")
+
+          if problems:
+              for problem in problems:
+                  print('::error::' + problem)
+              sys.exit(1)
+          PY
+
+      - name: Publish the rolling component-catalog release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sequence=$(python3 -c "import json; print(json.load(open('catalog/generated/component-catalog.json'))['sequence'])")
+          if gh release view component-catalog --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Updating the existing component-catalog release"
+            gh release delete-asset component-catalog component-catalog.json --yes || true
+            gh release delete-asset component-catalog component-catalog.json.sig --yes || true
+          else
+            gh release create component-catalog \
+              --title "Component catalog" \
+              --notes "The live component catalog (rolling release). The application's default feed URL points here; it only refreshes the embedded baseline, never replaces it. Current sequence: $sequence." \
+              --prerelease
+          fi
+          gh release upload component-catalog \
+            catalog/generated/component-catalog.json \
+            catalog/generated/component-catalog.json.sig \
+            catalog/mirrors/* --clobber
+
+      - name: Verify the published catalog and every mirror answer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, urllib.request
+
+          base = 'https://github.com/' + os.environ['GITHUB_REPOSITORY'] + '/releases/download/component-catalog/'
+          with urllib.request.urlopen(base + 'component-catalog.json', timeout=60) as response:
+              catalog = json.load(response)
+          problems = []
+
+          for component in catalog['components']:
+              for version in component['versions']:
+                  for artefact in version['artefacts']:
+                      for url in [artefact['url'], *artefact.get('mirrors', [])]:
+                          request = urllib.request.Request(url, method='HEAD')
+                          try:
+                              with urllib.request.urlopen(request, timeout=60) as response:
+                                  size = response.headers.get('Content-Length')
+                                  if size is not None and int(size) != artefact['size']:
+                                      problems.append(f"{url}: answers with {size} bytes, the catalog says {artefact['size']}")
+                          except Exception as error:
+                              problems.append(f"{url} does not answer: {error}")
+
+          if problems:
+              for problem in problems:
+                  print('::error::' + problem)
+              sys.exit(1)
+          print(f"Published catalog sequence {catalog.get('sequence')}: every URL and mirror answers with the catalogued size.")
+          PY

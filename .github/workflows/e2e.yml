@@ -75,6 +75,22 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Build the embedded catalog (the packs below embed it)
+        # The update scenarios pack and install the app three times;
+        # every pack embeds the signed baseline catalog exactly like a
+        # channel build (ADR 0020), so the smoke's catalog assertions
+        # hold on this channel too.
+        shell: bash
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          chmod +x scripts/release/build-catalog.sh
+          scripts/release/build-catalog.sh \
+            --output-dir catalog/generated \
+            --mirror-base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/component-catalog" \
+            --require-signing
+
       - name: Run the six update scenarios
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/windows.ps1
@@ -120,6 +136,18 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Build the embedded catalog (the packs below embed it)
+        shell: bash
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          chmod +x scripts/release/build-catalog.sh
+          scripts/release/build-catalog.sh \
+            --output-dir catalog/generated \
+            --mirror-base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/component-catalog" \
+            --require-signing
 
       - name: Run the update scenarios
         shell: bash
@@ -167,6 +195,18 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Build the embedded catalog (the packs below embed it)
+        shell: bash
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          chmod +x scripts/release/build-catalog.sh
+          scripts/release/build-catalog.sh \
+            --output-dir catalog/generated \
+            --mirror-base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/component-catalog" \
+            --require-signing
 
       - name: Run the update scenarios
         shell: bash

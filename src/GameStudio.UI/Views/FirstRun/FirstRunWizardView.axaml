@@ -16,10 +16,8 @@
 
     <StackPanel Grid.Row="0" Spacing="6" Margin="0,0,0,16">
       <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="Bold" />
-      <TextBlock Text="{Binding StepProgress}" Classes="dimText"
-                 AutomationProperties.Name="Wizard progress" />
-      <TextBlock Text="{Binding CurrentStep.StepTitle}" FontSize="15" FontWeight="SemiBold"
-                 AutomationProperties.Name="Current step title" />
+      <TextBlock Text="{Binding StepProgress}" Classes="dimText" />
+      <TextBlock Text="{Binding CurrentStep.StepTitle}" FontSize="15" FontWeight="SemiBold" />
     </StackPanel>
 
     <StackPanel Grid.Row="1" Spacing="6" Margin="0,0,0,16"

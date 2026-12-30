@@ -41,9 +41,21 @@ public sealed class FirstRunWizardWindow : Window
         Content = new ContentControl { Content = viewModel };
         AutomationProperties.SetName((Avalonia.StyledElement)Content, "First run wizard");
 
+        // The title names the current step, so the taskbar (and any
+        // assistive tool) tells where in the setup the user is.
+        viewModel.PropertyChanged += OnViewModelPropertyChanged;
+
         viewModel.CloseRequested += OnCloseRequested;
         Closing += OnWindowClosing;
         Closed += OnWindowClosed;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(FirstRunWizardViewModel.CurrentStep))
+        {
+            Title = $"{_viewModel.Title} - {_viewModel.CurrentStep.StepTitle}";
+        }
     }
 
     private void OnCloseRequested(object? sender, bool completed)

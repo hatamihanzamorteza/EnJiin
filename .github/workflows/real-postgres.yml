@@ -114,47 +114,34 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Download the real archive the catalog names and verify its hash
-        shell: pwsh
+      - name: Build and sign the embedded catalog (the test build embeds it)
+        shell: bash
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $sources = Get-Content tools/GameStudio.CatalogBuilder/catalog-sources.json -Raw | ConvertFrom-Json
-          $entry = $sources.sources | Where-Object { $_.id -eq 'postgresql' }
-          $artefact = $entry.artefacts | Where-Object { $_.runtimeId -eq 'win-x64' }
-          if (-not $artefact) { throw 'the catalog sources name no win-x64 PostgreSQL artefact' }
+          set -euo pipefail
+          chmod +x scripts/release/build-catalog.sh
+          scripts/release/build-catalog.sh \
+            --output-dir catalog/generated \
+            --mirror-base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/component-catalog" \
+            --require-signing
 
-          New-Item -ItemType Directory -Force -Path real-postgres | Out-Null
-          $zip = Join-Path $env:RUNNER_TEMP 'edb-postgres.zip'
-          Invoke-WebRequest -Uri $artefact.url -OutFile $zip
-          $downloaded = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
-          Write-Host "downloaded $($artefact.version) from $($artefact.url): sha256 $downloaded, $((Get-Item $zip).Length) bytes"
-
-          # Build the catalog from the same sources into the runner's
-          # cache directory: its recorded hash is what every user's first
-          # run verifies against, so the archive under test must match
-          # it byte for byte.
-          $verify = Join-Path $env:RUNNER_TEMP 'catalog-verify'
-          New-Item -ItemType Directory -Force -Path $verify | Out-Null
-          dotnet run --project tools/GameStudio.CatalogBuilder -- `
-              --sources tools/GameStudio.CatalogBuilder/catalog-sources.json `
-              --manifest src/GameStudio.Desktop/components.manifest.json `
-              --output (Join-Path $verify 'catalog.json') `
-              --cache (Join-Path $verify 'cache') | Write-Host
-          if ($LASTEXITCODE -ne 0) { throw 'the catalog builder failed' }
-          $catalog = Get-Content (Join-Path $verify 'catalog.json') -Raw | ConvertFrom-Json
-          $catalogued = ($catalog.components[0].versions |
-              Where-Object { $_.version -eq $entry.version }).artefacts |
-              Where-Object { $_.runtimeId -eq 'win-x64' }
-          Write-Host "the catalog records sha256 $($catalogued.sha256)"
-          if ($catalogued.sha256 -ne $downloaded) {
-              throw "the downloaded archive hash $downloaded does not match the catalog's $($catalogued.sha256)"
-          }
-
-          Expand-Archive -LiteralPath $zip -DestinationPath real-postgres
-          if (-not (Test-Path $env:ENJIIN_TEST_POSTGRES_BIN\postgres.exe)) {
-              throw "the archive did not extract postgres.exe into $env:ENJIIN_TEST_POSTGRES_BIN"
-          }
-          Write-Host "real binaries ready under $env:ENJIIN_TEST_POSTGRES_BIN"
+      - name: Download through the app's own downloader into a chosen folder
+        # The proof of the owner's requirement: the app itself downloads
+        # the real vendor archive the embedded baseline names, into a
+        # user-chosen folder, with the online catalog unreachable (the
+        # exact machine state the shipped nightly dead-ended on). The
+        # download verifies the catalog's SHA-256, unpacks into the
+        # folder and health-checks the binaries; the lifecycle step
+        # below then runs a real cluster on exactly those binaries.
+        shell: pwsh
+        env:
+          ENJIIN_TEST_REAL_CATALOG_DOWNLOAD: '1'
+          ENJIIN_TEST_REAL_DOWNLOAD_TARGET: ${{ github.workspace }}\real-postgres
+        run: >
+          dotnet test tests/GameStudio.Desktop.Tests -c Release --nologo
+          --filter "FullyQualifiedName~RealCatalogDownloadTests"
+          --logger "console;verbosity=normal"
 
       - name: Run the real-binary tests
         run: >
