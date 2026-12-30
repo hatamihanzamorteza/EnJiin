@@ -7,12 +7,43 @@ namespace GameStudio.Desktop.Tests;
 /// (ADR 0019): the shipped nightly once lacked the Visual C++
 /// Redistributable the release channel bundled, so the same product
 /// started on one channel and failed on the other. The rule this test
-/// enforces: no workflow names a framework list, and every
+/// enforces: no workflow or script names a framework list, and every
 /// framework-dependent pack call passes the same -Prerequisites switch
 /// whose list lives exactly once, in the shared pack script.
 /// </summary>
 public sealed class PackPrerequisiteParityTests
 {
+    [Fact]
+    public void No_repository_script_still_calls_the_old_pack_interface()
+    {
+        // The proof scripts (the e2e update proof) pack with the same
+        // pack script the channels use, so the guard must cover them:
+        // the first version of this rule only scanned the workflows,
+        // and the e2e kept the removed -Framework parameter until its
+        // next dispatch failed - found when the packaged-GUI smoke
+        // was wired into the e2e workflow.
+        var repository = FindRepositoryRoot();
+        var scripts = Path.Combine(repository, "scripts");
+        var scanned = 0;
+
+        foreach (var file in Directory.EnumerateFiles(scripts, "*.*", SearchOption.AllDirectories))
+        {
+            var extension = Path.GetExtension(file);
+            if (extension is not (".ps1" or ".sh" or ".py" or ".md"))
+            {
+                continue;
+            }
+
+            scanned++;
+            Assert.DoesNotContain(
+                "-Framework",
+                File.ReadAllText(file),
+                StringComparison.Ordinal);
+        }
+
+        Assert.True(scanned >= 20, $"the scan must cover the scripts, found {scanned}");
+    }
+
     [Fact]
     public void The_pack_script_defines_the_prerequisite_list_exactly_once()
     {
@@ -128,7 +159,7 @@ public sealed class PackPrerequisiteParityTests
             && char.IsLetter(trimmed[1]);
     }
 
-    private static string ReadRepositoryFile(string relativePath)
+    private static string FindRepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null
@@ -138,7 +169,12 @@ public sealed class PackPrerequisiteParityTests
         }
 
         Assert.NotNull(directory);
-        var path = Path.Combine(directory.FullName, relativePath);
+        return directory.FullName;
+    }
+
+    private static string ReadRepositoryFile(string relativePath)
+    {
+        var path = Path.Combine(FindRepositoryRoot(), relativePath);
         Assert.True(File.Exists(path), $"The expected repository file is missing: {relativePath}");
         return File.ReadAllText(path);
     }
