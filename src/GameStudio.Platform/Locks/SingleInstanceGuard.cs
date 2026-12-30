@@ -1,18 +1,21 @@
+using System.Security.Cryptography;
 using System.Text;
 
 namespace GameStudio.Platform.Locks;
 
 /// <summary>
-/// Guards that only one EnJiin process runs at a time for a given user.
-/// On Windows this is a named mutex, which the OS releases reliably even
-/// after a crash; elsewhere it is an exclusively held lock file. When the
-/// guard reports that another instance is running, the new process writes
-/// a wake-up file (all OSes) so the existing instance can bring its window
-/// to the front, and exits.
+/// Guards that only one EnJiin process runs at a time for a given user
+/// and state anchor. On Windows this is a named mutex scoped to the lock
+/// directory (so two isolated profiles - <c>ENJIIN_STATE_ROOT</c> - can run
+/// side by side, exactly as the storage model promises), which the OS
+/// releases reliably even after a crash; elsewhere it is an exclusively
+/// held lock file. When the guard reports that another instance is
+/// running, the new process writes a wake-up file (all OSes) so the
+/// existing instance can bring its window to the front, and exits.
 /// </summary>
 public sealed class SingleInstanceGuard : IDisposable
 {
-    private const string MutexName = @"Local\EnJiin.SingleInstance";
+    private const string MutexPrefix = @"Local\EnJiin.SingleInstance.";
 
     private readonly Mutex? _mutex;
     private readonly CrossProcessLock? _lock;
@@ -43,7 +46,14 @@ public sealed class SingleInstanceGuard : IDisposable
 
         if (OperatingSystem.IsWindows())
         {
-            var mutex = new Mutex(initiallyOwned: true, MutexName, out var createdNew);
+            // The mutex is scoped to the lock directory, the same anchor
+            // the non-Windows file lock uses: one instance per state
+            // anchor. A fixed name would make two isolated profiles
+            // (ENJIIN_STATE_ROOT, the documented test and CI seam)
+            // contend for one slot the storage model says is theirs -
+            // and it let two parallel test hosts of the same suite
+            // fail each other's guard tests on the runners.
+            var mutex = new Mutex(initiallyOwned: true, MutexNameFor(lockDirectory), out var createdNew);
             if (!createdNew)
             {
                 // Another instance exists; do not keep the handle.
@@ -62,6 +72,23 @@ public sealed class SingleInstanceGuard : IDisposable
         {
             IsPrimary = fileLock is not null,
         };
+    }
+
+    /// <summary>
+    /// Builds the mutex name of a lock directory: a stable hash of the
+    /// normalized path, so the same anchor always maps to the same
+    /// name while different anchors never collide.
+    /// </summary>
+    /// <param name="lockDirectory">The lock directory the guard is for.</param>
+    /// <returns>A session-scoped mutex name unique to that directory.</returns>
+    private static string MutexNameFor(string lockDirectory)
+    {
+        var normalized = Path.GetFullPath(lockDirectory).ToUpperInvariant();
+        var hash = Convert.ToHexString(
+            SHA256.HashData(Encoding.UTF8.GetBytes(normalized)),
+            0,
+            16);
+        return MutexPrefix + hash;
     }
 
     /// <summary>
